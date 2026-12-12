@@ -1,0 +1,16 @@
+# Virtual environment
+venv/
+
+# Environment variables and secrets
+.env
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Generated files
+chroma_db/
+uploads/
+
+# IDE settings
+.vscode/
