@@ -35,3 +35,16 @@ PlacementAI/
 |-- requirements.txt
 `-- .env
 ```
+
+## Run locally
+
+Install the Python dependencies and start the Streamlit app:
+
+```powershell
+python -m pip install -r requirements.txt
+python -m streamlit run app.py
+```
+
+The Companies page is available through Streamlit's page navigation. It supports
+adding, viewing, editing, and safely deleting company records from the
+configured MySQL database.
