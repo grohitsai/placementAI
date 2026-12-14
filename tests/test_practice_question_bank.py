@@ -253,6 +253,81 @@ class PracticeQuestionBankTests(unittest.TestCase):
 				"def solve(values): return values[0]",
 			)
 
+	def test_question_progress_persists_without_answer_or_evaluation_data(self):
+		seed_question_bank(self.adapter, CATALOG_PATH)
+		question = practice_service.get_question_list("DSA Practice", topic="Arrays")[0]
+		initial = practice_service.get_question_progress(
+			"DSA Practice",
+			topic="Arrays",
+		)
+		self.assertEqual(initial[0]["progress_status"], "Not Started")
+
+		practice_service.set_question_progress(question["question_id"], "In Progress")
+		progress = practice_service.get_question_progress(
+			"DSA Practice",
+			topic="Arrays",
+		)
+		self.assertEqual(progress[0]["progress_status"], "In Progress")
+		stored = self.database.execute(
+			"SELECT attempt_status, submitted_answer, is_correct, score_awarded, execution_output "
+			"FROM practice_question_attempts WHERE question_id = ?",
+			(question["question_id"],),
+		).fetchone()
+		self.assertEqual(stored, ("In Progress", None, None, None, None))
+		self.assertEqual(practice_service.get_practice_summary()["attempted_questions"], 0)
+		array_performance = next(
+			row
+			for row in practice_service.get_topic_performance()
+			if row["topic"] == "Arrays"
+		)
+		self.assertEqual(array_performance["total_questions"], 0)
+		self.assertIsNone(array_performance["average_score"])
+
+		practice_service.set_question_progress(question["question_id"], "Completed")
+		practice_service.set_question_progress(question["question_id"], "Not Started")
+		progress = practice_service.get_question_progress(
+			"DSA Practice",
+			topic="Arrays",
+			status="Not Started",
+		)
+		self.assertEqual([row["question_id"] for row in progress], [question["question_id"]])
+		self.assertEqual(
+			self.database.execute(
+				"SELECT COUNT(*) FROM practice_question_attempts WHERE question_id = ?",
+				(question["question_id"],),
+			).fetchone()[0],
+			1,
+		)
+
+	def test_legacy_submitted_code_is_shown_in_progress_without_modification(self):
+		seed_question_bank(self.adapter, CATALOG_PATH)
+		question = practice_service.get_question_list("DSA Practice", topic="Arrays")[0]
+		self.database.execute(
+			"""
+			INSERT INTO practice_question_attempts (
+				attempt_id, session_id, question_id, attempt_number,
+				submitted_answer, is_correct, attempt_status
+			) VALUES (?, ?, ?, ?, ?, NULL, 'Submitted')
+			""",
+			("legacy-code-001", 201, question["question_id"], 1, "def old_solution(): pass"),
+		)
+		self.database.commit()
+
+		progress = practice_service.get_question_progress(
+			"DSA Practice",
+			topic="Arrays",
+		)
+		self.assertEqual(progress[0]["progress_status"], "In Progress")
+		self.assertNotIn("legacy_answer", progress[0])
+		self.assertEqual(
+			self.database.execute(
+				"SELECT attempt_status, submitted_answer FROM practice_question_attempts "
+				"WHERE attempt_id = ?",
+				("legacy-code-001",),
+			).fetchone(),
+			("Submitted", "def old_solution(): pass"),
+		)
+
 
 if __name__ == "__main__":
 	unittest.main()

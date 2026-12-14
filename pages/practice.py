@@ -318,23 +318,8 @@ def _render_question(question: Dict, session_id: int, attempts: List[Dict]) -> N
 			hide_index=True,
 			width="stretch",
 		)
-		with st.form(f"coding_answer_{session_id}_{question_id}"):
-			answer = st.text_area(
-				"Write your solution",
-				value=details.get("starter_code") or "",
-				height=240,
-				key=f"coding_solution_{session_id}_{question_id}",
-			)
-			submitted = st.form_submit_button("Save solution", type="primary")
-		if submitted:
-			try:
-				practice_service.submit_coding_attempt(session_id, question_id, answer)
-			except ValueError as error:
-				st.error(str(error))
-			except MySQLError:
-				_handle_database_error("save the coding attempt")
-			else:
-				st.rerun()
+		st.caption("Solve this problem in your own IDE or an external coding platform. PlacementAI does not run or evaluate code.")
+		st.write(f"**Approach:** {details.get('solution_explanation') or question.get('explanation') or 'No explanation available.'}")
 	elif question["question_kind"] == "mcq":
 		option_names = {
 			option["option_id"]: f"{option['option_key']}. {option['option_text']}"
@@ -365,7 +350,7 @@ def _render_question(question: Dict, session_id: int, attempts: List[Dict]) -> N
 				else:
 					st.rerun()
 	elif question["question_kind"] == "sql":
-		st.caption("Queries run only against an isolated in-memory SQLite copy of this sample dataset.")
+		st.caption("Solve this question in your own SQL environment. No query editor or execution is provided here.")
 		with st.expander("Schema and sample tables"):
 			for table in question["dataset_tables"]:
 				st.write(f"**{table['table_name']}**")
@@ -381,25 +366,107 @@ def _render_question(question: Dict, session_id: int, attempts: List[Dict]) -> N
 					f"{column['name']} {column['type']}"
 					for column in table["columns"]
 				))
-		with st.form(f"sql_answer_{session_id}_{question_id}"):
-			query = st.text_area(
-				"Write a read-only SQL query",
-				height=180,
-				key=f"sql_query_{session_id}_{question_id}",
-			)
-			submitted = st.form_submit_button("Run query", type="primary")
-		if submitted:
-			try:
-				practice_service.submit_sql_attempt(session_id, question_id, query)
-			except ValueError as error:
-				st.error(str(error))
-			except MySQLError:
-				_handle_database_error("save the SQL attempt")
-			else:
-				st.rerun()
+		with st.expander("Reference query and explanation"):
+			st.code(question["sql_details"]["reference_query"], language="sql")
+			st.write(question["sql_details"]["solution_explanation"])
 	if latest_attempt is not None:
 		st.caption(f"Attempt {latest_attempt['attempt_number']}")
 		_show_question_review(question, latest_attempt)
+
+
+def _render_question_progress(category: str) -> None:
+	try:
+		topics = practice_service.get_question_topics(category)
+	except MySQLError:
+		_handle_database_error("load question topics")
+		return
+	if not topics:
+		st.info(
+			"No active questions are available. Apply "
+			"database/migrations/001_practice_question_bank.sql, then run "
+			"`python -m database.seed_practice_question_bank`."
+		)
+		return
+	topic_options = ["All topics", *topics]
+	difficulty_options = ("All difficulties", "Easy", "Medium", "Hard")
+	status_options = ("All statuses", *practice_service.QUESTION_PROGRESS_STATUSES)
+	filter_columns = st.columns(3)
+	with filter_columns[0]:
+		topic_filter = st.selectbox(
+			"Topic",
+			options=topic_options,
+			key=f"progress_topic_filter_{category}",
+		)
+	with filter_columns[1]:
+		difficulty_filter = st.selectbox(
+			"Difficulty",
+			options=difficulty_options,
+			key=f"progress_difficulty_filter_{category}",
+		)
+	with filter_columns[2]:
+		status_filter = st.selectbox(
+			"Progress status",
+			options=status_options,
+			key=f"progress_status_filter_{category}",
+		)
+	try:
+		questions = practice_service.get_question_progress(
+			category,
+			topic=None if topic_filter == "All topics" else topic_filter,
+			difficulty=(
+				None if difficulty_filter == "All difficulties" else difficulty_filter
+			),
+		)
+	except MySQLError:
+		_handle_database_error("load question progress")
+		return
+	completed_count = sum(
+		question["progress_status"] == "Completed" for question in questions
+	)
+	remaining_count = len(questions) - completed_count
+	progress_columns = st.columns(3)
+	progress_columns[0].metric("Questions", len(questions))
+	progress_columns[1].metric("Completed", completed_count)
+	progress_columns[2].metric("Remaining", remaining_count)
+	if status_filter != "All statuses":
+		questions = [
+			question
+			for question in questions
+			if question["progress_status"] == status_filter
+		]
+	if not questions:
+		st.info("No questions match these filters.")
+		return
+	for question in questions:
+		question_id = question["question_id"]
+		status = question["progress_status"]
+		with st.expander(
+			f"{question['title']} · {question['difficulty'] or 'Unrated'} · {status}"
+		):
+			try:
+				details = practice_service.get_question_details(question_id)
+			except MySQLError:
+				_handle_database_error("load the selected question")
+				continue
+			if details is None:
+				st.warning("This question is no longer available.")
+				continue
+			_render_question(details, session_id=0, attempts=[])
+			selected_status = st.selectbox(
+				"Progress status",
+				options=practice_service.QUESTION_PROGRESS_STATUSES,
+				index=practice_service.QUESTION_PROGRESS_STATUSES.index(status),
+				key=f"question_progress_status_{question_id}",
+			)
+			if selected_status != status:
+				try:
+					practice_service.set_question_progress(question_id, selected_status)
+				except ValueError as error:
+					st.error(str(error))
+				except MySQLError:
+					_handle_database_error("save question progress")
+				else:
+					st.rerun()
 
 
 def _render_question_session(companies: List[Dict]) -> None:
@@ -408,6 +475,9 @@ def _render_question_session(companies: List[Dict]) -> None:
 		options=practice_service.QUESTION_CATEGORIES,
 		key="practice_question_category",
 	)
+	if category in {"DSA Practice", "SQL Practice"}:
+		_render_question_progress(category)
+		return
 	try:
 		topics = practice_service.get_question_topics(category)
 	except MySQLError:

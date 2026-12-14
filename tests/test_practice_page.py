@@ -42,6 +42,7 @@ def question_record(category="DSA Practice", question_kind="coding", **overrides
 		"difficulty": "Easy",
 		"title": "Practice question",
 		"prompt": "Solve this original practice question.",
+		"progress_status": "Not Started",
 		"options": [],
 		"coding_details": {
 			"input_description": "A list of values.",
@@ -145,6 +146,16 @@ class PracticePageTests(unittest.TestCase):
 				"backend.practice_service.get_session_question_attempts",
 				return_value=list(attempts or []),
 			),
+			patch(
+				"backend.practice_service.get_question_progress",
+				side_effect=lambda category, topic=None, difficulty=None: (
+					[question]
+					if question["category"] == category
+					and (topic is None or question["topic"] == topic)
+					and (difficulty is None or question["difficulty"] == difficulty)
+				else []
+				),
+			),
 		]
 		return patches
 
@@ -212,37 +223,73 @@ class PracticePageTests(unittest.TestCase):
 		self.assertEqual(len(page.get("plotly_chart")), 3)
 		self.assertTrue(any("Hash maps" in str(item.value) for item in page.dataframe))
 
-	def test_coding_question_shows_problem_samples_and_non_execution_notice(self):
-		session = session_record(session_id=31)
+	def test_coding_question_shows_details_without_editor_or_solution_submission(self):
 		question = question_record()
-		patches = self.patch_data(
-			question=question,
-			history=[session],
-			attempts=[
-				{"question_id": "question-1", "attempt_number": 1, "is_correct": None}
-			],
-		)
+		page = self.run_with_patches(self.patch_data(question=question))
+
+		self.assertEqual(len(page.exception), 0)
+		self.assertTrue(any("Solve this problem in your own IDE" in item.value for item in page.caption))
+		self.assertTrue(any("Sample cases" in item.value for item in page.markdown))
+		self.assertFalse(any("Write your solution" in item.label for item in page.text_area))
+		self.assertFalse(any(button.label == "Save solution" for button in page.button))
+		self.assertFalse(any(button.label == "Run tests" for button in page.button))
+
+	def test_question_progress_filters_counts_and_saves_status(self):
+		question = question_record()
+		patches = self.patch_data(question=question)
 		with ExitStack() as stack:
 			for patcher in patches:
 				stack.enter_context(patcher)
-			coding_attempt = stack.enter_context(
-				patch("backend.practice_service.submit_coding_attempt", return_value={"attempt_id": "a1"})
+			update_status = stack.enter_context(
+				patch(
+					"backend.practice_service.set_question_progress",
+					side_effect=lambda question_id, status: question.update(
+						progress_status=status
+					),
+				)
 			)
 			page = self.run_page()
-			page.text_area(key="coding_solution_31_question-1").set_value(
-				"def solve(values): return values[0]"
-			)
-			next(button for button in page.button if button.label == "Save solution").click()
+			selectbox_labels = {selectbox.label for selectbox in page.selectbox}
+			self.assertTrue({"Topic", "Difficulty", "Progress status"}.issubset(selectbox_labels))
+			self.assertTrue(any(metric.label == "Completed" and str(metric.value) == "0" for metric in page.metric))
+			self.assertTrue(any(metric.label == "Remaining" and str(metric.value) == "1" for metric in page.metric))
+			page.selectbox(key="question_progress_status_question-1").set_value("Completed")
 			page.run(timeout=10)
 
-		coding_attempt.assert_called_once_with(
-			31,
-			"question-1",
-			"def solve(values): return values[0]",
-		)
+		update_status.assert_called_once_with("question-1", "Completed")
 		self.assertEqual(len(page.exception), 0)
-		self.assertTrue(any("not executed or automatically evaluated" in item.value for item in page.info))
-		self.assertTrue(any("Sample cases" in item.value for item in page.markdown))
+
+	def test_sql_question_has_schema_and_external_solving_but_no_query_editor(self):
+		question = question_record(
+			category="SQL Practice",
+			question_kind="sql",
+			topic="Joins",
+			coding_details=None,
+			sql_details={
+				"reference_query": "SELECT name FROM customers;",
+				"solution_explanation": "Select the names.",
+			},
+			dataset_tables=[
+				{
+					"table_name": "customers",
+					"columns": [{"name": "name", "type": "TEXT"}],
+					"rows": [["Amina"]],
+				}
+			],
+			test_cases=[],
+		)
+		patches = self.patch_data(question=question)
+		with ExitStack() as stack:
+			for patcher in patches:
+				stack.enter_context(patcher)
+			page = self.run_page()
+			page.selectbox(key="practice_question_category").set_value("SQL Practice")
+			page.run(timeout=10)
+
+		self.assertEqual(len(page.exception), 0)
+		self.assertTrue(any("No query editor or execution" in item.value for item in page.caption))
+		self.assertFalse(any("Write a read-only SQL query" in item.label for item in page.text_area))
+		self.assertFalse(any(button.label == "Run query" for button in page.button))
 
 	def test_mcq_submission_uses_attempt_service_and_reveals_explanation(self):
 		session = session_record(

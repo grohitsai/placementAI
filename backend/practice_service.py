@@ -19,6 +19,8 @@ SESSION_STARTED = "Started"
 SESSION_COMPLETED = "Completed"
 QUESTION_CATEGORIES = (*PRACTICE_CATEGORIES, "Technical MCQs")
 QUESTION_KINDS = {"DSA Practice": "coding", "SQL Practice": "sql", "Technical MCQs": "mcq"}
+QUESTION_PROGRESS_STATUSES = ("Not Started", "In Progress", "Completed")
+QUESTION_PROGRESS_ONLY_STATUSES = ("Not Started", "In Progress", "Completed")
 
 
 class PracticeSessionNotFoundError(LookupError):
@@ -346,11 +348,15 @@ def _validate_question_session(cursor, session_id: int, question_id: str) -> Dic
 
 def _next_attempt_number(cursor, session_id: int, question_id: str) -> int:
     cursor.execute(
-        "SELECT COALESCE(MAX(attempt_number), 0) "
+        "SELECT COALESCE(MAX(attempt_number), 0) AS last_attempt_number "
         "FROM practice_question_attempts WHERE session_id = %s AND question_id = %s",
         (session_id, question_id),
     )
-    return int(cursor.fetchone()[0]) + 1
+    row = cursor.fetchone()
+    last_attempt_number = (
+        row["last_attempt_number"] if isinstance(row, dict) else row[0]
+    )
+    return int(last_attempt_number) + 1
 
 
 def _insert_question_attempt(
@@ -363,6 +369,7 @@ def _insert_question_attempt(
     is_correct: Optional[bool],
     score_awarded: Optional[float],
     execution_output: Optional[str],
+    attempt_status: str = "Submitted",
 ) -> str:
     attempt_id = str(uuid.uuid4())
     cursor.execute(
@@ -371,7 +378,7 @@ def _insert_question_attempt(
             attempt_id, session_id, question_id, attempt_number,
             selected_option_id, submitted_answer, is_correct,
             score_awarded, execution_output, attempt_status
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'Submitted')
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
             attempt_id,
@@ -383,9 +390,155 @@ def _insert_question_attempt(
             is_correct,
             score_awarded,
             execution_output,
+            attempt_status,
         ),
     )
     return attempt_id
+
+
+def get_question_progress(
+    category: str,
+    topic: Optional[str] = None,
+    difficulty: Optional[str] = None,
+    status: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Return active question metadata with the latest persisted progress status."""
+    if category not in QUESTION_CATEGORIES:
+        raise ValueError("Unknown practice category.")
+    if status is not None and status not in QUESTION_PROGRESS_STATUSES:
+        raise ValueError("Unknown question progress status.")
+    conditions = ["question.category = %s", "question.is_active = TRUE"]
+    parameters: List[Any] = [category]
+    if topic:
+        conditions.append("question.topic = %s")
+        parameters.append(topic)
+    if difficulty:
+        conditions.append("question.difficulty = %s")
+        parameters.append(difficulty)
+    with _cursor(dictionary=True) as (_, cursor):
+        cursor.execute(
+            """
+            SELECT question.question_id, question.category, question.question_kind,
+                question.topic, question.difficulty, question.title, question.prompt,
+                progress.attempt_status AS saved_progress,
+                legacy.submitted_answer AS legacy_answer,
+                legacy.is_correct AS legacy_correct
+            FROM practice_questions AS question
+            LEFT JOIN practice_question_attempts AS progress
+                ON progress.attempt_id = (
+                    SELECT state.attempt_id
+                    FROM practice_question_attempts AS state
+                    WHERE state.question_id = question.question_id
+                    AND state.attempt_status IN ('Not Started', 'In Progress', 'Completed')
+                    ORDER BY state.attempted_at DESC, state.attempt_id DESC
+                    LIMIT 1
+                )
+            LEFT JOIN practice_question_attempts AS legacy
+                ON legacy.attempt_id = (
+                    SELECT answer.attempt_id
+                    FROM practice_question_attempts AS answer
+                    WHERE answer.question_id = question.question_id
+                    AND answer.attempt_status = 'Submitted'
+                    ORDER BY answer.attempted_at DESC, answer.attempt_id DESC
+                    LIMIT 1
+                )
+            WHERE """
+            + " AND ".join(conditions)
+            + " ORDER BY question.display_order, question.title, question.question_id",
+            tuple(parameters),
+        )
+        questions = cursor.fetchall()
+    for question in questions:
+        if question["saved_progress"] in QUESTION_PROGRESS_STATUSES:
+            status = question["saved_progress"]
+        elif question["legacy_answer"] and question["legacy_correct"] is None:
+            status = "In Progress"
+        elif question["legacy_correct"] is not None:
+            status = "Completed"
+        else:
+            status = "Not Started"
+        question["progress_status"] = status
+        question.pop("saved_progress", None)
+        question.pop("legacy_answer", None)
+        question.pop("legacy_correct", None)
+    return [
+        question
+        for question in questions
+        if status is None or question["progress_status"] == status
+    ]
+
+
+def set_question_progress(question_id: str, status: str) -> None:
+    """Persist question progress without storing an answer or grading result."""
+    if status not in QUESTION_PROGRESS_STATUSES:
+        raise ValueError("Status must be Not Started, In Progress, or Completed.")
+    with _transaction(dictionary=True) as (_, cursor):
+        cursor.execute(
+            "SELECT category, topic FROM practice_questions "
+            "WHERE question_id = %s AND is_active = TRUE FOR UPDATE",
+            (question_id,),
+        )
+        question = cursor.fetchone()
+        if question is None:
+            raise ValueError("This practice question is not available.")
+        cursor.execute(
+            """
+            SELECT attempt_id
+            FROM practice_question_attempts
+            WHERE question_id = %s
+            AND attempt_status IN ('Not Started', 'In Progress', 'Completed')
+            ORDER BY attempted_at DESC, attempt_id DESC
+            LIMIT 1
+            FOR UPDATE
+            """,
+            (question_id,),
+        )
+        progress_row = cursor.fetchone()
+        if progress_row is not None:
+            cursor.execute(
+                "UPDATE practice_question_attempts "
+                "SET attempt_status = %s, attempted_at = CURRENT_TIMESTAMP "
+                "WHERE attempt_id = %s",
+                (status, progress_row["attempt_id"]),
+            )
+            return
+
+        cursor.execute(
+            """
+            SELECT session_id
+            FROM practice_sessions
+            WHERE session_type = %s AND topic = %s AND status = %s
+            ORDER BY started_at DESC, session_id DESC
+            LIMIT 1
+            FOR UPDATE
+            """,
+            (question["category"], question["topic"], SESSION_STARTED),
+        )
+        session = cursor.fetchone()
+        if session is None:
+            cursor.execute(
+                """
+                INSERT INTO practice_sessions (company_id, session_type, topic, status)
+                VALUES (NULL, %s, %s, %s)
+                """,
+                (question["category"], question["topic"], SESSION_STARTED),
+            )
+            session_id = cursor.lastrowid
+        else:
+            session_id = session["session_id"]
+        attempt_number = _next_attempt_number(cursor, session_id, question_id)
+        _insert_question_attempt(
+            cursor,
+            session_id,
+            question_id,
+            attempt_number,
+            None,
+            None,
+            None,
+            None,
+            None,
+            status,
+        )
 
 
 def submit_mcq_attempt(
@@ -516,11 +669,13 @@ def get_session_question_attempts(session_id: int) -> List[Dict[str, Any]]:
             JOIN practice_questions AS question
                 ON question.question_id = attempt.question_id
             WHERE attempt.session_id = %s
+            AND attempt.attempt_status = 'Submitted'
             AND attempt.attempt_number = (
                 SELECT MAX(latest.attempt_number)
                 FROM practice_question_attempts AS latest
                 WHERE latest.session_id = attempt.session_id
                 AND latest.question_id = attempt.question_id
+                AND latest.attempt_status = 'Submitted'
             )
             ORDER BY attempt.attempted_at, question.display_order, question.title
             """,
@@ -560,11 +715,13 @@ def complete_question_session(session_id: int) -> Dict[str, Any]:
             JOIN practice_questions AS question
                 ON question.question_id = attempt.question_id
             WHERE attempt.session_id = %s
+            AND attempt.attempt_status = 'Submitted'
             AND attempt.attempt_number = (
                 SELECT MAX(latest.attempt_number)
                 FROM practice_question_attempts AS latest
                 WHERE latest.session_id = attempt.session_id
                 AND latest.question_id = attempt.question_id
+                AND latest.attempt_status = 'Submitted'
             )
             """,
             (session_id,),
@@ -824,11 +981,13 @@ def get_practice_summary() -> Dict[str, Any]:
                 COALESCE(SUM(CASE WHEN attempt.is_correct = TRUE THEN 1 ELSE 0 END), 0)
                     AS correct_answers
             FROM practice_question_attempts AS attempt
-            WHERE attempt.attempt_number = (
+            WHERE attempt.attempt_status = 'Submitted'
+            AND attempt.attempt_number = (
                 SELECT MAX(latest.attempt_number)
                 FROM practice_question_attempts AS latest
                 WHERE latest.session_id = attempt.session_id
                 AND latest.question_id = attempt.question_id
+                AND latest.attempt_status = 'Submitted'
             )
             """
         )
@@ -844,6 +1003,7 @@ def get_practice_summary() -> Dict[str, Any]:
             WHERE NOT EXISTS (
                 SELECT 1 FROM practice_question_attempts AS attempt
                 WHERE attempt.session_id = result.session_id
+                AND attempt.attempt_status = 'Submitted'
             )
             """
         )
@@ -903,6 +1063,7 @@ def get_topic_performance() -> List[Dict[str, Any]]:
             AND NOT EXISTS (
                 SELECT 1 FROM practice_question_attempts AS attempt
                 WHERE attempt.session_id = session.session_id
+                AND attempt.attempt_status = 'Submitted'
             )
             GROUP BY session.topic
             """
@@ -922,11 +1083,13 @@ def get_topic_performance() -> List[Dict[str, Any]]:
             FROM practice_question_attempts AS attempt
             JOIN practice_questions AS question
                 ON question.question_id = attempt.question_id
-            WHERE attempt.attempt_number = (
+            WHERE attempt.attempt_status = 'Submitted'
+            AND attempt.attempt_number = (
                 SELECT MAX(latest.attempt_number)
                 FROM practice_question_attempts AS latest
                 WHERE latest.session_id = attempt.session_id
                 AND latest.question_id = attempt.question_id
+                AND latest.attempt_status = 'Submitted'
             )
             GROUP BY question.topic
             """
@@ -1011,7 +1174,8 @@ def get_weak_topics() -> List[Dict[str, Any]]:
             "SELECT result.weak_topics FROM practice_results AS result "
             "WHERE result.weak_topics IS NOT NULL AND TRIM(result.weak_topics) <> '' "
             "AND NOT EXISTS (SELECT 1 FROM practice_question_attempts AS attempt "
-            "WHERE attempt.session_id = result.session_id)"
+            "WHERE attempt.session_id = result.session_id "
+            "AND attempt.attempt_status = 'Submitted')"
         )
         records = cursor.fetchall()
         cursor.execute(
@@ -1021,11 +1185,13 @@ def get_weak_topics() -> List[Dict[str, Any]]:
             JOIN practice_questions AS question
                 ON question.question_id = attempt.question_id
             WHERE attempt.is_correct = FALSE
+            AND attempt.attempt_status = 'Submitted'
             AND attempt.attempt_number = (
                 SELECT MAX(latest.attempt_number)
                 FROM practice_question_attempts AS latest
                 WHERE latest.session_id = attempt.session_id
                 AND latest.question_id = attempt.question_id
+                AND latest.attempt_status = 'Submitted'
             )
             GROUP BY question.topic
             """
