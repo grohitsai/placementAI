@@ -48,3 +48,6 @@ python -m streamlit run app.py
 The Companies page is available through Streamlit's page navigation. It supports
 adding, viewing, editing, and safely deleting company records from the
 configured MySQL database.
+
+The Dashboard page summarizes live company, study-task, and practice records.
+Task status changes are saved to MySQL only when selected from the Dashboard.
