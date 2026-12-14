@@ -58,8 +58,46 @@ def _event_markup(event: Dict) -> str:
 	title = escape(str(event["title"]))
 	return (
 		f'<div class="calendar-event calendar-event--{category}" '
+		f'data-event-key="{escape(str(event["event_key"]))}" '
 		f'data-event-date="{event["event_date"].isoformat()}" '
 		f'title="{title}">{title}</div>'
+	)
+
+
+def _month_markup(weeks, events_by_date, selected_date: date, today: date) -> str:
+	weekday_headers = "".join(
+		f'<th><span class="weekday-full">{weekday}</span>'
+		f'<span class="weekday-short">{weekday[:3]}</span></th>'
+		for weekday in WEEKDAYS
+	)
+	week_rows = []
+	for week in weeks:
+		day_cells = []
+		for day in week:
+			classes = ["calendar-cell"]
+			if day.month != selected_date.month:
+				classes.append("calendar-outside-month")
+			if day == today:
+				classes.append("calendar-today")
+			day_events = events_by_date.get(day, [])
+			event_rows = "".join(_event_markup(event) for event in day_events[:2])
+			more_events = (
+				f'<div class="calendar-more">+ {len(day_events) - 2} more</div>'
+				if len(day_events) > 2
+				else ""
+			)
+			day_cells.append(
+				f'<td class="{" ".join(classes)}" '
+				f'data-calendar-date="{day.isoformat()}">'
+				f'<div class="calendar-date">{day.day}</div>'
+				f'<div class="calendar-events">{event_rows}{more_events}</div>'
+				"</td>"
+			)
+		week_rows.append(f"<tr>{''.join(day_cells)}</tr>")
+	return (
+		'<div class="calendar-grid-scroll"><table class="calendar-month">'
+		f"<thead><tr>{weekday_headers}</tr></thead>"
+		f"<tbody>{''.join(week_rows)}</tbody></table></div>"
 	)
 
 
@@ -176,21 +214,19 @@ if notice:
 st.markdown(
 	"""
 	<style>
-	[data-testid="stVerticalBlockBorderWrapper"] {
-		box-sizing: border-box;
-		background: #ffffff !important;
-		border: 1px solid #c9d0d8 !important;
-	border-radius: 0 !important;
-		height: 150px !important;
-		min-height: 150px !important;
-		padding: 5px !important;
-		overflow: hidden;
-	}
 	[data-testid="stButton"] button {
 		border-radius: 0 !important;
 	}
-	.calendar-weekday {
-		box-sizing: border-box;
+	.calendar-grid-scroll {
+		width: 100%;
+		overflow-x: auto;
+	}
+	.calendar-month {
+		border-collapse: collapse;
+		table-layout: fixed;
+		width: 100%;
+	}
+	.calendar-month th {
 		background: #172b49;
 		border: 1px solid #172b49;
 		color: #ffffff;
@@ -199,11 +235,36 @@ st.markdown(
 		padding: 9px 4px;
 		text-align: center;
 	}
+	.calendar-month td {
+		background: #ffffff;
+		border: 1px solid #c9d0d8;
+		height: 145px;
+		padding: 5px;
+		vertical-align: top;
+		width: 14.285%;
+	}
+	.calendar-date {
+		color: #263445;
+		font-size: 14px;
+		font-weight: 600;
+		line-height: 1.4;
+		margin: 0 0 4px;
+	}
+	.calendar-today .calendar-date {
+		background: #e7f0fc;
+		border: 1px solid #3475bd;
+		color: #1d5b9b;
+		padding: 1px 5px;
+		width: fit-content;
+	}
+	.calendar-outside-month .calendar-date {
+		color: #87919d;
+	}
 	.calendar-event {
 		box-sizing: border-box;
 		font-size: 12px;
 		line-height: 1.3;
-		max-height: 32px;
+		max-height: 34px;
 		margin: 3px 0;
 		overflow: hidden;
 		padding: 3px 5px;
@@ -231,6 +292,16 @@ st.markdown(
 		border-color: #bd8a2c;
 		color: #684d1c;
 	}
+	.calendar-more {
+		border-top: 1px dotted #b8c0c9;
+		color: #40566f;
+		font-size: 11px;
+		margin-top: 4px;
+		padding-top: 3px;
+	}
+	.weekday-short {
+		display: none;
+	}
 	.calendar-notes {
 		background: #f0f2f4;
 		border: 1px solid #d5d9de;
@@ -257,6 +328,26 @@ st.markdown(
 	.calendar-notes th {
 		font-weight: 600;
 		width: 160px;
+	}
+	@media (max-width: 700px) {
+		.calendar-month th {
+			font-size: 11px;
+			padding: 7px 2px;
+		}
+		.calendar-month td {
+			height: 118px;
+			padding: 3px;
+		}
+		.weekday-full {
+			display: none;
+		}
+		.weekday-short {
+			display: inline;
+		}
+		.calendar-event {
+			font-size: 10px;
+			padding: 2px 3px;
+		}
 	}
 	</style>
 	""",
@@ -320,45 +411,14 @@ except MySQLError:
 
 events_by_date = _events_by_date(events)
 if view == "Month":
-	weekday_columns = st.columns(7, gap="small")
-	for column, weekday in zip(weekday_columns, WEEKDAYS):
-		with column:
-			st.markdown(
-				f'<div class="calendar-weekday">{weekday}</div>',
-				unsafe_allow_html=True,
-			)
 	weeks = month_calendar.Calendar(firstweekday=6).monthdatescalendar(
 		selected_date.year,
 		selected_date.month,
 	)
-	for week in weeks:
-		day_columns = st.columns(7, gap="small")
-		for day_column, day in zip(day_columns, week):
-			with day_column:
-				with st.container(border=True):
-					button_type = (
-						"primary" if day == today
-						else "tertiary" if day.month != selected_date.month
-						else "secondary"
-					)
-					if st.button(
-						str(day.day),
-						key=f"calendar_day_{day.isoformat()}",
-						type=button_type,
-					):
-						st.session_state["calendar_selected_date"] = day
-						st.rerun()
-					day_events = events_by_date.get(day, [])
-					for event in day_events[:2]:
-						st.markdown(_event_markup(event), unsafe_allow_html=True)
-					if len(day_events) > 2:
-						if st.button(
-							f"+ {len(day_events) - 2} more",
-							key=f"calendar_more_{day.isoformat()}",
-							type="tertiary",
-						):
-							st.session_state["calendar_selected_date"] = day
-							st.rerun()
+	st.markdown(
+		_month_markup(weeks, events_by_date, selected_date, today),
+		unsafe_allow_html=True,
+	)
 elif view == "Week":
 	week_start = selected_date - timedelta(days=selected_date.weekday())
 	day_columns = st.columns(7)
@@ -378,17 +438,19 @@ if not events:
 	st.info("No events are scheduled in this view.")
 
 st.divider()
-selected_day_events = events_by_date.get(selected_date, [])
-st.subheader(f"Events on {selected_date.strftime('%B %d, %Y')}")
+st.subheader("Event details")
 selected_event = None
-if selected_day_events:
-	event_keys = [event["event_key"] for event in selected_day_events]
-	events_by_key = {event["event_key"]: event for event in selected_day_events}
+if events:
+	event_keys = [event["event_key"] for event in events]
+	events_by_key = {event["event_key"]: event for event in events}
 	selected_event_key = st.selectbox(
 		"Select an event",
 		options=event_keys,
 		format_func=lambda key: _event_option(events_by_key[key]),
-		key=f"calendar_event_select_{selected_date.isoformat()}",
+		key=(
+			f"calendar_event_select_{view.casefold()}_"
+			f"{range_start.isoformat()}_{range_end.isoformat()}"
+		),
 	)
 	selected_event = events_by_key[selected_event_key]
 	st.markdown(_event_details_markup(selected_event), unsafe_allow_html=True)
@@ -459,7 +521,7 @@ if selected_day_events:
 else:
 	st.markdown(
 		'<div class="calendar-notes"><h3>Notes / Event Details</h3>'
-		"Select a date with an event to see its details.</div>",
+		"No events are available in this calendar view.</div>",
 		unsafe_allow_html=True,
 	)
 

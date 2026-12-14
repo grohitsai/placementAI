@@ -80,6 +80,7 @@ class CalendarPageTests(unittest.TestCase):
             {option for option in page.radio[0].options},
             {"Month", "Week", "Day"},
         )
+        self.assertEqual(page.radio[0].value, "Month")
         self.assertTrue(any(button.key == "calendar_previous" for button in page.button))
         self.assertTrue(any(button.key == "calendar_next" for button in page.button))
         self.assertTrue(any(button.label == "Previous Month" for button in page.button))
@@ -147,7 +148,10 @@ class CalendarPageTests(unittest.TestCase):
         self.assertEqual(start_date, date(2024, 1, 28))
         self.assertEqual(end_date, date(2024, 3, 2))
         self.assertTrue(
-            any(button.key == "calendar_day_2024-02-29" for button in page.button)
+            any(
+                'data-calendar-date="2024-02-29"' in item.value
+                for item in page.markdown
+            )
         )
 
     def test_generated_events_are_visible_but_have_no_edit_or_delete_actions(self):
