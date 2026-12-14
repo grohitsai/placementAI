@@ -1,0 +1,471 @@
+{
+  "dataset": {
+    "dataset_id": "retail-v1",
+    "dataset_name": "Retail sample",
+    "description": "A small fictional retail dataset for read-only SQL exercises.",
+    "tables": [
+      {
+        "table_id": "retail-v1-customers",
+        "table_name": "customers",
+        "display_order": 1,
+        "columns": [
+          {"name": "customer_id", "type": "INTEGER", "primary_key": true},
+          {"name": "name", "type": "TEXT"},
+          {"name": "city", "type": "TEXT"}
+        ],
+        "rows": [
+          [1, "Amina", "Lakeside"],
+          [2, "Bo", "Riverton"],
+          [3, "Cy", "Lakeside"]
+        ]
+      },
+      {
+        "table_id": "retail-v1-products",
+        "table_name": "products",
+        "display_order": 2,
+        "columns": [
+          {"name": "product_id", "type": "INTEGER", "primary_key": true},
+          {"name": "product_name", "type": "TEXT"},
+          {"name": "category", "type": "TEXT"}
+        ],
+        "rows": [
+          [1, "Notebook", "Stationery"],
+          [2, "Pen set", "Stationery"],
+          [3, "Desk lamp", "Home"]
+        ]
+      },
+      {
+        "table_id": "retail-v1-orders",
+        "table_name": "orders",
+        "display_order": 3,
+        "columns": [
+          {"name": "order_id", "type": "INTEGER", "primary_key": true},
+          {"name": "customer_id", "type": "INTEGER"},
+          {"name": "product_id", "type": "INTEGER"},
+          {"name": "amount", "type": "REAL"},
+          {"name": "status", "type": "TEXT"},
+          {"name": "order_date", "type": "TEXT"}
+        ],
+        "rows": [
+          [101, 1, 1, 120.0, "Complete", "2026-01-03"],
+          [102, 1, 2, 80.0, "Complete", "2026-01-05"],
+          [103, 2, 3, 200.0, "Pending", "2026-01-06"],
+          [104, 3, 1, 50.0, "Complete", "2026-01-04"],
+          [105, 3, 3, 150.0, "Complete", "2026-01-10"]
+        ]
+      }
+    ]
+  },
+  "questions": [
+    {
+      "question_id": "dsa-arrays-two-sum-v1",
+      "category": "DSA Practice",
+      "question_kind": "coding",
+      "topic": "Arrays",
+      "difficulty": "Easy",
+      "title": "Two values for a target",
+      "prompt": "Given an integer array and a target, return the indices of two different values whose sum equals the target. Exactly one solution exists. Return the indices in increasing order of discovery.",
+      "explanation": "Store values already seen in a dictionary. For each value, look up its complement before storing the current index. This finds a valid pair in one pass.",
+      "coding_details": {
+        "input_description": "nums: a list of integers; target: an integer.",
+        "output_description": "A two-item list containing the matching indices.",
+        "constraints_text": "2 <= len(nums) <= 100000. Each input has exactly one solution.",
+        "starter_code": "def two_sum(nums, target):\n    pass",
+        "reference_solution": "def two_sum(nums, target):\n    seen = {}\n    for index, value in enumerate(nums):\n        complement = target - value\n        if complement in seen:\n            return [seen[complement], index]\n        seen[value] = index\n    return []",
+        "solution_explanation": "The dictionary lookup is constant-time on average, so the algorithm is O(n) in time and O(n) in extra space."
+      },
+      "test_cases": [
+        {"test_case_id": "tc-dsa-arrays-001", "case_kind": "sample", "input_payload": "nums = [2, 7, 11, 15], target = 9", "expected_output": "[0, 1]", "display_order": 1, "is_sample": true, "is_hidden": false},
+        {"test_case_id": "tc-dsa-arrays-002", "case_kind": "sample", "input_payload": "nums = [3, 2, 4], target = 6", "expected_output": "[1, 2]", "display_order": 2, "is_sample": true, "is_hidden": false}
+      ]
+    },
+    {
+      "question_id": "dsa-strings-palindrome-v1",
+      "category": "DSA Practice",
+      "question_kind": "coding",
+      "topic": "Strings",
+      "difficulty": "Easy",
+      "title": "Normalize and check a palindrome",
+      "prompt": "Return true when a string reads the same forward and backward after ignoring non-alphanumeric characters and letter case.",
+      "explanation": "Normalize by retaining alphanumeric characters and applying case-folding, then compare the normalized string with its reverse.",
+      "coding_details": {
+        "input_description": "A string containing letters, digits, spaces, and punctuation.",
+        "output_description": "A boolean value.",
+        "constraints_text": "0 <= len(text) <= 100000. Treat Unicode alphanumeric characters according to Python's str methods.",
+        "starter_code": "def is_palindrome(text):\n    pass",
+        "reference_solution": "def is_palindrome(text):\n    normalized = ''.join(char.casefold() for char in text if char.isalnum())\n    return normalized == normalized[::-1]",
+        "solution_explanation": "Filtering and reversing are linear in the input length, giving O(n) time and O(n) space."
+      },
+      "test_cases": [
+        {"test_case_id": "tc-dsa-strings-001", "case_kind": "sample", "input_payload": "text = 'A man, a plan, a canal: Panama'", "expected_output": "true", "display_order": 1, "is_sample": true, "is_hidden": false},
+        {"test_case_id": "tc-dsa-strings-002", "case_kind": "sample", "input_payload": "text = 'race a car'", "expected_output": "false", "display_order": 2, "is_sample": true, "is_hidden": false}
+      ]
+    },
+    {
+      "question_id": "dsa-linked-list-reverse-v1",
+      "category": "DSA Practice",
+      "question_kind": "coding",
+      "topic": "Linked Lists",
+      "difficulty": "Easy",
+      "title": "Reverse a singly linked list",
+      "prompt": "Given the head node of a singly linked list, reverse the links in place and return the new head.",
+      "explanation": "Keep the previous node, current node, and next node. Reverse one pointer at a time while moving through the list.",
+      "coding_details": {
+        "input_description": "head: the first node, or None for an empty list. Each node has value and next fields.",
+        "output_description": "The head node of the reversed list.",
+        "constraints_text": "0 <= number of nodes <= 100000. Node values are integers.",
+        "starter_code": "def reverse_list(head):\n    pass",
+        "reference_solution": "def reverse_list(head):\n    previous = None\n    current = head\n    while current is not None:\n        following = current.next\n        current.next = previous\n        previous = current\n        current = following\n    return previous",
+        "solution_explanation": "Each next pointer is reassigned once. The algorithm uses O(n) time and O(1) extra space."
+      },
+      "test_cases": [
+        {"test_case_id": "tc-dsa-linked-001", "case_kind": "sample", "input_payload": "1 -> 2 -> 3 -> None", "expected_output": "3 -> 2 -> 1 -> None", "display_order": 1, "is_sample": true, "is_hidden": false},
+        {"test_case_id": "tc-dsa-linked-002", "case_kind": "sample", "input_payload": "None", "expected_output": "None", "display_order": 2, "is_sample": true, "is_hidden": false}
+      ]
+    },
+    {
+      "question_id": "dsa-trees-inorder-v1",
+      "category": "DSA Practice",
+      "question_kind": "coding",
+      "topic": "Trees",
+      "difficulty": "Easy",
+      "title": "Inorder traversal",
+      "prompt": "Return the inorder traversal of a binary tree: visit the left subtree, node, then right subtree.",
+      "explanation": "A recursive traversal visits each node once and appends its value between traversing its left and right children.",
+      "coding_details": {
+        "input_description": "root: a binary tree node with value, left, and right fields; or None.",
+        "output_description": "A list of node values in inorder sequence.",
+        "constraints_text": "0 <= number of nodes <= 10000. Node values are integers.",
+        "starter_code": "def inorder(root):\n    pass",
+        "reference_solution": "def inorder(root):\n    values = []\n    def visit(node):\n        if node is None:\n            return\n        visit(node.left)\n        values.append(node.value)\n        visit(node.right)\n    visit(root)\n    return values",
+        "solution_explanation": "Every node is visited once, so time is O(n). The recursion stack is O(h), where h is tree height."
+      },
+      "test_cases": [
+        {"test_case_id": "tc-dsa-trees-001", "case_kind": "sample", "input_payload": "level order = [1, null, 2, 3]", "expected_output": "[1, 3, 2]", "display_order": 1, "is_sample": true, "is_hidden": false}
+      ]
+    },
+    {
+      "question_id": "dsa-sorting-merge-v1",
+      "category": "DSA Practice",
+      "question_kind": "coding",
+      "topic": "Sorting",
+      "difficulty": "Medium",
+      "title": "Merge two sorted arrays",
+      "prompt": "Given two non-decreasing integer arrays, return a new non-decreasing array containing all values from both arrays.",
+      "explanation": "Use two pointers to select the smaller next value, then append any remaining suffix.",
+      "coding_details": {
+        "input_description": "left and right: sorted lists of integers.",
+        "output_description": "A new sorted list containing both inputs.",
+        "constraints_text": "0 <= len(left) + len(right) <= 200000.",
+        "starter_code": "def merge_sorted(left, right):\n    pass",
+        "reference_solution": "def merge_sorted(left, right):\n    merged = []\n    i = j = 0\n    while i < len(left) and j < len(right):\n        if left[i] <= right[j]:\n            merged.append(left[i])\n            i += 1\n        else:\n            merged.append(right[j])\n            j += 1\n    return merged + left[i:] + right[j:]",
+        "solution_explanation": "The two pointers move forward at most len(left) + len(right) times, so time and output space are O(n + m)."
+      },
+      "test_cases": [
+        {"test_case_id": "tc-dsa-sorting-001", "case_kind": "sample", "input_payload": "left = [1, 4, 7], right = [2, 3, 8]", "expected_output": "[1, 2, 3, 4, 7, 8]", "display_order": 1, "is_sample": true, "is_hidden": false}
+      ]
+    },
+    {
+      "question_id": "dsa-searching-lower-bound-v1",
+      "category": "DSA Practice",
+      "question_kind": "coding",
+      "topic": "Searching",
+      "difficulty": "Medium",
+      "title": "Find the first position to insert",
+      "prompt": "Given a sorted integer array and a target, return the first index whose value is greater than or equal to the target. If all values are smaller, return the array length.",
+      "explanation": "Binary search keeps the first valid position in the right half and discards the left half when its midpoint is too small.",
+      "coding_details": {
+        "input_description": "nums: a sorted list of integers; target: an integer.",
+        "output_description": "An integer index in the inclusive range 0..len(nums).",
+        "constraints_text": "0 <= len(nums) <= 1000000.",
+        "starter_code": "def lower_bound(nums, target):\n    pass",
+        "reference_solution": "def lower_bound(nums, target):\n    low, high = 0, len(nums)\n    while low < high:\n        middle = (low + high) // 2\n        if nums[middle] < target:\n            low = middle + 1\n        else:\n            high = middle\n    return low",
+        "solution_explanation": "Each iteration halves the search interval, giving O(log n) time and O(1) extra space."
+      },
+      "test_cases": [
+        {"test_case_id": "tc-dsa-searching-001", "case_kind": "sample", "input_payload": "nums = [1, 3, 5, 6], target = 2", "expected_output": "1", "display_order": 1, "is_sample": true, "is_hidden": false},
+        {"test_case_id": "tc-dsa-searching-002", "case_kind": "sample", "input_payload": "nums = [1, 3, 5], target = 8", "expected_output": "3", "display_order": 2, "is_sample": true, "is_hidden": false}
+      ]
+    },
+    {
+      "question_id": "dsa-recursion-digit-sum-v1",
+      "category": "DSA Practice",
+      "question_kind": "coding",
+      "topic": "Recursion",
+      "difficulty": "Easy",
+      "title": "Sum the digits recursively",
+      "prompt": "Return the sum of the decimal digits of a non-negative integer using recursion.",
+      "explanation": "The last digit is n modulo 10. Add it to the recursive result for the remaining prefix n divided by 10.",
+      "coding_details": {
+        "input_description": "n: a non-negative integer.",
+        "output_description": "The sum of its decimal digits; define the sum for zero as zero.",
+        "constraints_text": "0 <= n <= 10^18.",
+        "starter_code": "def digit_sum(n):\n    pass",
+        "reference_solution": "def digit_sum(n):\n    if n < 10:\n        return n\n    return n % 10 + digit_sum(n // 10)",
+        "solution_explanation": "Each recursive call removes one digit. The recursion depth is the number of decimal digits, O(log10(n))."
+      },
+      "test_cases": [
+        {"test_case_id": "tc-dsa-recursion-001", "case_kind": "sample", "input_payload": "n = 472", "expected_output": "13", "display_order": 1, "is_sample": true, "is_hidden": false},
+        {"test_case_id": "tc-dsa-recursion-002", "case_kind": "sample", "input_payload": "n = 0", "expected_output": "0", "display_order": 2, "is_sample": true, "is_hidden": false}
+      ]
+    },
+    {
+      "question_id": "dsa-graphs-bfs-path-v1",
+      "category": "DSA Practice",
+      "question_kind": "coding",
+      "topic": "Graphs",
+      "difficulty": "Medium",
+      "title": "Shortest path in an unweighted graph",
+      "prompt": "Given an undirected adjacency list, a start vertex, and a target vertex, return one shortest path from start to target. Return an empty list if no path exists.",
+      "explanation": "Breadth-first search explores vertices in increasing distance from the start. Store each vertex's parent when first discovered, then reconstruct the path.",
+      "coding_details": {
+        "input_description": "graph: dict mapping each vertex to its neighbors; start and target are vertices in the graph.",
+        "output_description": "A list of vertices from start to target, inclusive, or an empty list if unreachable.",
+        "constraints_text": "1 <= number of vertices <= 100000. The graph is undirected and unweighted.",
+        "starter_code": "from collections import deque\ndef shortest_path(graph, start, target):\n    pass",
+        "reference_solution": "from collections import deque\ndef shortest_path(graph, start, target):\n    queue = deque([start])\n    parent = {start: None}\n    while queue:\n        vertex = queue.popleft()\n        if vertex == target:\n            path = []\n            while vertex is not None:\n                path.append(vertex)\n                vertex = parent[vertex]\n            return path[::-1]\n        for neighbor in graph.get(vertex, []):\n            if neighbor not in parent:\n                parent[neighbor] = vertex\n                queue.append(neighbor)\n    return []",
+        "solution_explanation": "BFS visits each vertex and edge at most once, O(V + E) time and O(V) space."
+      },
+      "test_cases": [
+        {"test_case_id": "tc-dsa-graphs-001", "case_kind": "sample", "input_payload": "graph = {0:[1,2], 1:[0,3], 2:[0,3], 3:[1,2]}, start = 0, target = 3", "expected_output": "[0, 1, 3] or [0, 2, 3]", "display_order": 1, "is_sample": true, "is_hidden": false}
+      ]
+    },
+    {
+      "question_id": "dsa-dp-climbing-stairs-v1",
+      "category": "DSA Practice",
+      "question_kind": "coding",
+      "topic": "Dynamic Programming",
+      "difficulty": "Easy",
+      "title": "Count ways to climb stairs",
+      "prompt": "You can climb either one or two steps at a time. Return the number of distinct ways to reach step n.",
+      "explanation": "The ways to reach n equal ways to reach n-1 plus ways to reach n-2. Keep only the previous two values to use constant extra space.",
+      "coding_details": {
+        "input_description": "n: a non-negative integer number of steps.",
+        "output_description": "The number of distinct ways to reach the top.",
+        "constraints_text": "0 <= n <= 45. There is one way to stay at step zero.",
+        "starter_code": "def climb_stairs(n):\n    pass",
+        "reference_solution": "def climb_stairs(n):\n    previous_two, previous_one = 1, 1\n    for _ in range(2, n + 1):\n        previous_two, previous_one = previous_one, previous_two + previous_one\n    return previous_one",
+        "solution_explanation": "The recurrence is Fibonacci-like. Iteration takes O(n) time and O(1) extra space."
+      },
+      "test_cases": [
+        {"test_case_id": "tc-dsa-dp-001", "case_kind": "sample", "input_payload": "n = 3", "expected_output": "3", "display_order": 1, "is_sample": true, "is_hidden": false},
+        {"test_case_id": "tc-dsa-dp-002", "case_kind": "sample", "input_payload": "n = 5", "expected_output": "8", "display_order": 2, "is_sample": true, "is_hidden": false}
+      ]
+    },
+    {
+      "question_id": "sql-basic-customer-names-v1",
+      "category": "SQL Practice",
+      "question_kind": "sql",
+      "topic": "Basic SQL",
+      "difficulty": "Easy",
+      "title": "List customer names",
+      "prompt": "Return every customer name in alphabetical order.",
+      "sql_dataset_id": "retail-v1",
+      "sql_details": {
+        "reference_query": "SELECT name FROM customers ORDER BY name;",
+        "solution_explanation": "Select the name column from customers and sort ascending. ORDER BY defaults to ascending order."
+      },
+      "test_cases": [
+        {"test_case_id": "tc-sql-basic-001", "case_kind": "sql", "expected_output": {"columns": ["name"], "rows": [["Amina"], ["Bo"], ["Cy"]]}, "display_order": 1, "is_sample": true, "is_hidden": false}
+      ]
+    },
+    {
+      "question_id": "sql-where-lakeside-v1",
+      "category": "SQL Practice",
+      "question_kind": "sql",
+      "topic": "SELECT and WHERE",
+      "difficulty": "Easy",
+      "title": "Customers in Lakeside",
+      "prompt": "Return the customer IDs and names for customers who live in Lakeside. Sort by customer ID.",
+      "sql_dataset_id": "retail-v1",
+      "sql_details": {
+        "reference_query": "SELECT customer_id, name FROM customers WHERE city = 'Lakeside' ORDER BY customer_id;",
+        "solution_explanation": "WHERE filters rows before the selected columns are returned. The equality predicate matches the requested city."
+      },
+      "test_cases": [
+        {"test_case_id": "tc-sql-where-001", "case_kind": "sql", "expected_output": {"columns": ["customer_id", "name"], "rows": [[1, "Amina"], [3, "Cy"]]}, "display_order": 1, "is_sample": true, "is_hidden": false}
+      ]
+    },
+    {
+      "question_id": "sql-joins-complete-orders-v1",
+      "category": "SQL Practice",
+      "question_kind": "sql",
+      "topic": "Joins",
+      "difficulty": "Medium",
+      "title": "Completed orders with customer names",
+      "prompt": "Return each completed order's ID, customer name, and amount. Sort by order ID.",
+      "sql_dataset_id": "retail-v1",
+      "sql_details": {
+        "reference_query": "SELECT orders.order_id, customers.name, orders.amount FROM orders JOIN customers ON customers.customer_id = orders.customer_id WHERE orders.status = 'Complete' ORDER BY orders.order_id;",
+        "solution_explanation": "Join orders to customers through customer_id, then filter to completed orders."
+      },
+      "test_cases": [
+        {"test_case_id": "tc-sql-joins-001", "case_kind": "sql", "expected_output": {"columns": ["order_id", "name", "amount"], "rows": [[101, "Amina", 120.0], [102, "Amina", 80.0], [104, "Cy", 50.0], [105, "Cy", 150.0]]}, "display_order": 1, "is_sample": true, "is_hidden": false}
+      ]
+    },
+    {
+      "question_id": "sql-group-having-customer-v1",
+      "category": "SQL Practice",
+      "question_kind": "sql",
+      "topic": "GROUP BY and HAVING",
+      "difficulty": "Medium",
+      "title": "Customers with multiple orders",
+      "prompt": "Return customer IDs that have at least two orders, along with their order counts. Sort by customer ID.",
+      "sql_dataset_id": "retail-v1",
+      "sql_details": {
+        "reference_query": "SELECT customer_id, COUNT(*) AS order_count FROM orders GROUP BY customer_id HAVING COUNT(*) >= 2 ORDER BY customer_id;",
+        "solution_explanation": "GROUP BY creates one group per customer. HAVING filters groups based on the aggregate count."
+      },
+      "test_cases": [
+        {"test_case_id": "tc-sql-group-001", "case_kind": "sql", "expected_output": {"columns": ["customer_id", "order_count"], "rows": [[1, 2], [3, 2]]}, "display_order": 1, "is_sample": true, "is_hidden": false}
+      ]
+    },
+    {
+      "question_id": "sql-subquery-above-average-v1",
+      "category": "SQL Practice",
+      "question_kind": "sql",
+      "topic": "Subqueries",
+      "difficulty": "Medium",
+      "title": "Orders above the average amount",
+      "prompt": "Return order IDs and amounts for orders whose amount is greater than the average amount across all orders. Sort by order ID.",
+      "sql_dataset_id": "retail-v1",
+      "sql_details": {
+        "reference_query": "SELECT order_id, amount FROM orders WHERE amount > (SELECT AVG(amount) FROM orders) ORDER BY order_id;",
+        "solution_explanation": "The scalar subquery calculates one average value, which the outer query uses as its filter threshold."
+      },
+      "test_cases": [
+        {"test_case_id": "tc-sql-subquery-001", "case_kind": "sql", "expected_output": {"columns": ["order_id", "amount"], "rows": [[103, 200.0], [105, 150.0]]}, "display_order": 1, "is_sample": true, "is_hidden": false}
+      ]
+    },
+    {
+      "question_id": "sql-aggregate-complete-revenue-v1",
+      "category": "SQL Practice",
+      "question_kind": "sql",
+      "topic": "Aggregate Functions",
+      "difficulty": "Medium",
+      "title": "Revenue by product",
+      "prompt": "For completed orders only, return each product name and its total revenue. Sort by product name.",
+      "sql_dataset_id": "retail-v1",
+      "sql_details": {
+        "reference_query": "SELECT products.product_name, SUM(orders.amount) AS revenue FROM orders JOIN products ON products.product_id = orders.product_id WHERE orders.status = 'Complete' GROUP BY products.product_id, products.product_name ORDER BY products.product_name;",
+        "solution_explanation": "Filter completed orders, group by product, and sum each group's amount."
+      },
+      "test_cases": [
+        {"test_case_id": "tc-sql-aggregate-001", "case_kind": "sql", "expected_output": {"columns": ["product_name", "revenue"], "rows": [["Desk lamp", 150.0], ["Notebook", 170.0], ["Pen set", 80.0]]}, "display_order": 1, "is_sample": true, "is_hidden": false}
+      ]
+    },
+    {
+      "question_id": "sql-window-running-total-v1",
+      "category": "SQL Practice",
+      "question_kind": "sql",
+      "topic": "Window Functions",
+      "difficulty": "Hard",
+      "title": "Running total of completed orders",
+      "prompt": "For completed orders, return order ID, order date, amount, and a running total ordered by date then order ID.",
+      "sql_dataset_id": "retail-v1",
+      "sql_details": {
+        "reference_query": "SELECT order_id, order_date, amount, SUM(amount) OVER (ORDER BY order_date, order_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_total FROM orders WHERE status = 'Complete' ORDER BY order_date, order_id;",
+        "solution_explanation": "The windowed SUM accumulates completed-order amounts in date and ID order without collapsing rows."
+      },
+      "test_cases": [
+        {"test_case_id": "tc-sql-window-001", "case_kind": "sql", "expected_output": {"columns": ["order_id", "order_date", "amount", "running_total"], "rows": [[101, "2026-01-03", 120.0, 120.0], [104, "2026-01-04", 50.0, 170.0], [102, "2026-01-05", 80.0, 250.0], [105, "2026-01-10", 150.0, 400.0]]}, "display_order": 1, "is_sample": true, "is_hidden": false}
+      ]
+    },
+    {
+      "question_id": "mcq-python-list-alias-v1",
+      "category": "Technical MCQs",
+      "question_kind": "mcq",
+      "topic": "Python",
+      "difficulty": "Easy",
+      "title": "List aliasing",
+      "prompt": "What is the value of `a` after this code runs?\n\n`a = [1, 2]`\n`b = a`\n`b += [3]`",
+      "explanation": "Both names refer to the same list. Augmented assignment mutates that list here, so both observe the added value.",
+      "options": [
+        {"option_id": "opt-python-list-a", "option_key": "A", "option_text": "[1, 2]", "is_correct": false},
+        {"option_id": "opt-python-list-b", "option_key": "B", "option_text": "[1, 2, 3]", "is_correct": true},
+        {"option_id": "opt-python-list-c", "option_key": "C", "option_text": "[3]", "is_correct": false},
+        {"option_id": "opt-python-list-d", "option_key": "D", "option_text": "A new list is assigned only to b", "is_correct": false}
+      ]
+    },
+    {
+      "question_id": "mcq-java-strings-v1",
+      "category": "Technical MCQs",
+      "question_kind": "mcq",
+      "topic": "Java",
+      "difficulty": "Easy",
+      "title": "Java String immutability",
+      "prompt": "What happens when a Java program calls `text.toUpperCase()` and does not assign the returned value?",
+      "explanation": "String objects are immutable. The method returns a new String; the original variable is unchanged unless the result is assigned.",
+      "options": [
+        {"option_id": "opt-java-string-a", "option_key": "A", "option_text": "The original String is modified in place", "is_correct": false},
+        {"option_id": "opt-java-string-b", "option_key": "B", "option_text": "A new String is returned; the original reference is unchanged", "is_correct": true},
+        {"option_id": "opt-java-string-c", "option_key": "C", "option_text": "The call always throws an exception", "is_correct": false},
+        {"option_id": "opt-java-string-d", "option_key": "D", "option_text": "The variable becomes null", "is_correct": false}
+      ]
+    },
+    {
+      "question_id": "mcq-oop-overriding-v1",
+      "category": "Technical MCQs",
+      "question_kind": "mcq",
+      "topic": "OOP Concepts",
+      "difficulty": "Easy",
+      "title": "Method overriding",
+      "prompt": "A subclass provides its own implementation of an inherited instance method with the same compatible signature. What is this called?",
+      "explanation": "Overriding replaces the inherited implementation for instances of the subclass and enables runtime polymorphism.",
+      "options": [
+        {"option_id": "opt-oop-override-a", "option_key": "A", "option_text": "Method overriding", "is_correct": true},
+        {"option_id": "opt-oop-override-b", "option_key": "B", "option_text": "Method overloading", "is_correct": false},
+        {"option_id": "opt-oop-override-c", "option_key": "C", "option_text": "Encapsulation", "is_correct": false},
+        {"option_id": "opt-oop-override-d", "option_key": "D", "option_text": "Composition", "is_correct": false}
+      ]
+    },
+    {
+      "question_id": "mcq-dbms-primary-key-v1",
+      "category": "Technical MCQs",
+      "question_kind": "mcq",
+      "topic": "DBMS",
+      "difficulty": "Easy",
+      "title": "Primary key property",
+      "prompt": "Which property must hold for every value in a relational table's primary key?",
+      "explanation": "A primary key uniquely identifies each row and cannot contain NULL values.",
+      "options": [
+        {"option_id": "opt-dbms-key-a", "option_key": "A", "option_text": "It may contain duplicate values", "is_correct": false},
+        {"option_id": "opt-dbms-key-b", "option_key": "B", "option_text": "It uniquely identifies a row and is not NULL", "is_correct": true},
+        {"option_id": "opt-dbms-key-c", "option_key": "C", "option_text": "It must be a text column", "is_correct": false},
+        {"option_id": "opt-dbms-key-d", "option_key": "D", "option_text": "It must reference another table", "is_correct": false}
+      ]
+    },
+    {
+      "question_id": "mcq-os-process-thread-v1",
+      "category": "Technical MCQs",
+      "question_kind": "mcq",
+      "topic": "Operating Systems",
+      "difficulty": "Medium",
+      "title": "Threads in one process",
+      "prompt": "In a typical process model, which resource is commonly shared by threads belonging to the same process?",
+      "explanation": "Threads in one process share the process address space and process resources, while each thread has its own stack and execution state.",
+      "options": [
+        {"option_id": "opt-os-thread-a", "option_key": "A", "option_text": "The process address space", "is_correct": true},
+        {"option_id": "opt-os-thread-b", "option_key": "B", "option_text": "Each thread's stack", "is_correct": false},
+        {"option_id": "opt-os-thread-c", "option_key": "C", "option_text": "Each thread's instruction pointer", "is_correct": false},
+        {"option_id": "opt-os-thread-d", "option_key": "D", "option_text": "The CPU register set at every instant", "is_correct": false}
+      ]
+    },
+    {
+      "question_id": "mcq-network-tcp-v1",
+      "category": "Technical MCQs",
+      "question_kind": "mcq",
+      "topic": "Computer Networks",
+      "difficulty": "Easy",
+      "title": "TCP delivery",
+      "prompt": "Which transport-layer property does TCP provide to an application byte stream?",
+      "explanation": "TCP provides a reliable, ordered byte stream between endpoints using acknowledgements, retransmissions, and sequence numbers.",
+      "options": [
+        {"option_id": "opt-network-tcp-a", "option_key": "A", "option_text": "Reliable, ordered byte-stream delivery", "is_correct": true},
+        {"option_id": "opt-network-tcp-b", "option_key": "B", "option_text": "Guaranteed message boundaries", "is_correct": false},
+        {"option_id": "opt-network-tcp-c", "option_key": "C", "option_text": "Encryption for every connection", "is_correct": false},
+        {"option_id": "opt-network-tcp-d", "option_key": "D", "option_text": "A fixed delivery time bound", "is_correct": false}
+      ]
+    }
+  ]
+}
