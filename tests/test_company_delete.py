@@ -174,6 +174,10 @@ class DeleteCompanyPageTests(unittest.TestCase):
                 "backend.company_service.get_company",
                 return_value=self.company,
             ),
+            patch(
+                "backend.document_service.get_company_documents",
+                return_value=[],
+            ),
             patch("backend.company_service.delete_company") as delete,
         ):
             page = self.open_delete_dialog()
@@ -206,6 +210,10 @@ class DeleteCompanyPageTests(unittest.TestCase):
             patch(
                 "backend.company_service.get_company",
                 return_value=self.company,
+            ),
+            patch(
+                "backend.document_service.get_company_documents",
+                return_value=[],
             ),
             patch(
                 "backend.company_service.delete_company",

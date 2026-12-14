@@ -2,3 +2,5 @@ streamlit
 mysql-connector-python
 python-dotenv
 plotly
+PyMuPDF
+requests
