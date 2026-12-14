@@ -10,19 +10,25 @@ from utils import pdf_extractor
 
 
 class FakeCursor:
-    def __init__(self, fetch_results=()):
+    def __init__(self, fetch_results=(), fetchall_results=None, fail_on=None):
         self.fetch_results = list(fetch_results)
+        self.fetchall_results = list(fetchall_results or [])
+        self.fail_on = fail_on
         self.statements = []
         self.lastrowid = 41
         self.closed = False
 
     def execute(self, query, params=()):
+        if self.fail_on and self.fail_on in query:
+            raise RuntimeError("Simulated database failure.")
         self.statements.append((query, params))
 
     def fetchone(self):
         return self.fetch_results.pop(0)
 
     def fetchall(self):
+        if self.fetchall_results:
+            return self.fetchall_results.pop(0)
         return []
 
     def close(self):
@@ -95,6 +101,22 @@ class DocumentServiceTests(unittest.TestCase):
 
         get_connection.assert_not_called()
 
+    def test_upload_rejects_word_document_extensions_before_storage(self):
+        with patch.object(document_service, "get_connection") as get_connection:
+            for file_name in ("placement.doc", "placement.docx"):
+                with self.subTest(file_name=file_name):
+                    with self.assertRaisesRegex(
+                        document_service.DocumentUploadError,
+                        "Only PDF files",
+                    ):
+                        document_service.upload_document(
+                            7,
+                            file_name,
+                            b"not a supported document",
+                        )
+
+        get_connection.assert_not_called()
+
     def test_processing_updates_status_and_returns_extracted_values(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             pdf_path = Path(temp_dir) / "notice.pdf"
@@ -132,6 +154,201 @@ class DocumentServiceTests(unittest.TestCase):
                 document_service.STATUS_REVIEW_REQUIRED,
             ],
         )
+
+    def test_direct_upload_extracts_without_creating_a_document_record(self):
+        details = {
+            "document_company_name": "Amazon",
+            "job_role": "Engineer",
+        }
+        with patch.object(
+            pdf_extractor,
+            "extract_text_from_pdf_bytes",
+            return_value="Placement information",
+        ), patch.object(
+            ollama_service,
+            "extract_company_details",
+            return_value=details,
+        ), patch.object(document_service, "get_connection") as get_connection:
+            result = document_service.extract_uploaded_pdf(
+                "placement.pdf",
+                b"%PDF-1.7\ncontent",
+            )
+
+        self.assertEqual(result, ("placement.pdf", details))
+        get_connection.assert_not_called()
+
+    def test_finalize_creates_company_and_associates_completed_document(self):
+        cursor = FakeCursor(fetchall_results=[[]])
+        connection = FakeConnection(cursor)
+        with tempfile.TemporaryDirectory() as temp_dir, patch.object(
+            document_service,
+            "UPLOADS_DIR",
+            Path(temp_dir),
+        ), patch.object(
+            document_service,
+            "get_connection",
+            return_value=connection,
+        ):
+            company_id = document_service.finalize_uploaded_document(
+                "amazon-drive.pdf",
+                b"%PDF-1.7\ncontent",
+                "Amazon",
+                "Amazon",
+                {"job_role": "Engineer"},
+                resolution="create",
+                confirm_company_name=True,
+            )
+            stored_files = list(Path(temp_dir).glob("41/*.pdf"))
+
+        self.assertEqual(company_id, 41)
+        self.assertEqual(len(stored_files), 1)
+        self.assertIn("INSERT INTO companies", cursor.statements[1][0])
+        self.assertIn("INSERT INTO company_documents", cursor.statements[2][0])
+        self.assertEqual(cursor.statements[2][1][0], 41)
+        self.assertEqual(cursor.statements[2][1][3], document_service.STATUS_COMPLETED)
+        self.assertTrue(connection.committed)
+        self.assertFalse(connection.rolled_back)
+
+    def test_finalize_updates_only_approved_existing_company_fields(self):
+        cursor = FakeCursor(
+            fetchall_results=[
+                [{"company_id": 8, "company_name": "Amazon"}],
+            ]
+        )
+        connection = FakeConnection(cursor)
+        with tempfile.TemporaryDirectory() as temp_dir, patch.object(
+            document_service,
+            "UPLOADS_DIR",
+            Path(temp_dir),
+        ), patch.object(
+            document_service,
+            "get_connection",
+            return_value=connection,
+        ):
+            company_id = document_service.finalize_uploaded_document(
+                "amazon-drive.pdf",
+                b"%PDF-1.7\ncontent",
+                "Amazon",
+                "Amazon",
+                {"job_role": "Engineer"},
+                resolution="update",
+                existing_company_id=8,
+                confirm_company_name=True,
+            )
+
+        self.assertEqual(company_id, 8)
+        self.assertIn("UPDATE companies SET job_role = %s", cursor.statements[1][0])
+        self.assertEqual(cursor.statements[1][1], ("Engineer", 8))
+        self.assertIn("INSERT INTO company_documents", cursor.statements[2][0])
+        self.assertTrue(connection.committed)
+
+    def test_finalize_keep_option_does_not_update_company_fields(self):
+        cursor = FakeCursor(
+            fetchall_results=[
+                [{"company_id": 8, "company_name": "Amazon"}],
+            ]
+        )
+        connection = FakeConnection(cursor)
+        with tempfile.TemporaryDirectory() as temp_dir, patch.object(
+            document_service,
+            "UPLOADS_DIR",
+            Path(temp_dir),
+        ), patch.object(
+            document_service,
+            "get_connection",
+            return_value=connection,
+        ):
+            company_id = document_service.finalize_uploaded_document(
+                "amazon-drive.pdf",
+                b"%PDF-1.7\ncontent",
+                "Amazon",
+                "Amazon",
+                {},
+                resolution="keep",
+                existing_company_id=8,
+                confirm_company_name=True,
+            )
+
+        self.assertEqual(company_id, 8)
+        self.assertFalse(
+            any("UPDATE companies SET" in query for query, _ in cursor.statements)
+        )
+        self.assertTrue(connection.committed)
+
+    def test_finalize_blocks_new_company_if_name_now_exists(self):
+        cursor = FakeCursor(
+            fetchall_results=[
+                [{"company_id": 8, "company_name": "Amazon"}],
+            ]
+        )
+        connection = FakeConnection(cursor)
+        with tempfile.TemporaryDirectory() as temp_dir, patch.object(
+            document_service,
+            "UPLOADS_DIR",
+            Path(temp_dir),
+        ), patch.object(
+            document_service,
+            "get_connection",
+            return_value=connection,
+        ):
+            with self.assertRaises(document_service.CompanyResolutionError):
+                document_service.finalize_uploaded_document(
+                    "amazon-drive.pdf",
+                    b"%PDF-1.7\ncontent",
+                    "Amazon",
+                    "Amazon",
+                    {},
+                    resolution="create",
+                    confirm_company_name=True,
+                )
+
+        self.assertTrue(connection.rolled_back)
+        self.assertFalse(list(Path(temp_dir).rglob("*.pdf")))
+
+    def test_finalize_requires_explicit_company_name_confirmation(self):
+        with patch.object(document_service, "get_connection") as get_connection:
+            with self.assertRaises(
+                document_service.CompanyIdentityMismatchError
+            ):
+                document_service.finalize_uploaded_document(
+                    "amazon-drive.pdf",
+                    b"%PDF-1.7\ncontent",
+                    None,
+                    "Amazon",
+                    {},
+                    resolution="create",
+                )
+
+        get_connection.assert_not_called()
+
+    def test_finalize_rolls_back_and_removes_pdf_after_database_failure(self):
+        cursor = FakeCursor(
+            fetchall_results=[[]],
+            fail_on="INSERT INTO company_documents",
+        )
+        connection = FakeConnection(cursor)
+        with tempfile.TemporaryDirectory() as temp_dir, patch.object(
+            document_service,
+            "UPLOADS_DIR",
+            Path(temp_dir),
+        ), patch.object(
+            document_service,
+            "get_connection",
+            return_value=connection,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Simulated database failure"):
+                document_service.finalize_uploaded_document(
+                    "amazon-drive.pdf",
+                    b"%PDF-1.7\ncontent",
+                    "Amazon",
+                    "Amazon",
+                    {},
+                    resolution="create",
+                    confirm_company_name=True,
+                )
+
+        self.assertTrue(connection.rolled_back)
+        self.assertFalse(list(Path(temp_dir).rglob("*.pdf")))
 
     def test_processing_failure_marks_document_failed(self):
         status_updates = []

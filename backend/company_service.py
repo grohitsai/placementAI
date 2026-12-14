@@ -56,6 +56,78 @@ def _prepare_company_values(
     )
 
 
+def _insert_company(
+    cursor,
+    company_values: Tuple[
+        str,
+        Optional[str],
+        Optional[str],
+        Optional[str],
+        Optional[str],
+        Optional[str],
+    ],
+    drive_date: Optional[date],
+    application_deadline: Optional[date],
+) -> int:
+    company_name, job_role, package, eligibility, selection_process, status = (
+        company_values
+    )
+    cursor.execute(
+        """
+        INSERT INTO companies (
+            company_name,
+            job_role,
+            package,
+            eligibility,
+            drive_date,
+            application_deadline,
+            selection_process,
+            status
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        """,
+        (
+            company_name,
+            job_role,
+            package,
+            eligibility,
+            drive_date,
+            application_deadline,
+            selection_process,
+            status,
+        ),
+    )
+    return cursor.lastrowid
+
+
+def insert_company_in_transaction(
+    cursor,
+    company_name: str,
+    job_role: Optional[str] = None,
+    package: Optional[str] = None,
+    eligibility: Optional[str] = None,
+    drive_date: Optional[date] = None,
+    application_deadline: Optional[date] = None,
+    selection_process: Optional[str] = None,
+    status: Optional[str] = "Upcoming",
+) -> int:
+    """Insert a company using a caller-owned cursor without committing."""
+    company_values = _prepare_company_values(
+        company_name,
+        job_role,
+        package,
+        eligibility,
+        selection_process,
+        status,
+    )
+    return _insert_company(
+        cursor,
+        company_values,
+        drive_date,
+        application_deadline,
+    )
+
+
 def add_company(
     company_name: str,
     job_role: Optional[str] = None,
@@ -87,33 +159,21 @@ def add_company(
     cursor = None
     try:
         cursor = connection.cursor()
-        cursor.execute(
-            """
-            INSERT INTO companies (
-                company_name,
-                job_role,
-                package,
-                eligibility,
-                drive_date,
-                application_deadline,
-                selection_process,
-                status
-            )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-            """,
+        company_id = _insert_company(
+            cursor,
             (
                 company_name,
                 job_role,
                 package,
                 eligibility,
-                drive_date,
-                application_deadline,
                 selection_process,
                 status,
             ),
+            drive_date,
+            application_deadline,
         )
         connection.commit()
-        return cursor.lastrowid
+        return company_id
     finally:
         if cursor is not None:
             cursor.close()
@@ -237,7 +297,8 @@ def get_companies() -> List[Dict[str, Any]]:
                 package,
                 drive_date,
                 application_deadline,
-                status
+                status,
+                created_at
             FROM companies
             ORDER BY company_name, company_id
             """

@@ -51,6 +51,10 @@ class CompanyIdentityMismatchError(DocumentProcessingError):
     """Raised when the document company is not confirmed as the target company."""
 
 
+class CompanyResolutionError(DocumentProcessingError):
+    """Raised when the selected company no longer matches the review decision."""
+
+
 def normalize_company_name(company_name: Optional[str]) -> str:
     """Normalize case, spacing, and punctuation without fuzzy matching."""
     if not isinstance(company_name, str):
@@ -199,6 +203,25 @@ def upload_document(company_id: int, file_name: str, file_bytes: bytes) -> int:
                 logger.exception("Could not remove untracked PDF %s", stored_path)
 
 
+def extract_uploaded_pdf(
+    file_name: str,
+    file_bytes: bytes,
+) -> Tuple[str, Dict[str, Optional[str]]]:
+    """Extract placement details from an in-memory PDF without saving it."""
+    safe_name = _validate_upload(file_name, file_bytes)
+    try:
+        document_text = pdf_extractor.extract_text_from_pdf_bytes(file_bytes)
+        extracted_details = ollama_service.extract_company_details(document_text)
+    except (
+        DocumentProcessingError,
+        pdf_extractor.PDFExtractionError,
+        ollama_service.OllamaUnavailableError,
+        ollama_service.OllamaResponseError,
+    ) as error:
+        raise DocumentProcessingError(str(error)) from error
+    return safe_name, extracted_details
+
+
 def _resolve_stored_path(file_path: str) -> Path:
     candidate = Path(file_path)
     if candidate.is_absolute():
@@ -237,8 +260,11 @@ def process_document(document_id: int) -> Dict[str, Optional[str]]:
 
 def _validate_approved_fields(
     approved_fields: Dict[str, Any],
+    allow_empty: bool = False,
 ) -> Dict[str, Any]:
-    if not isinstance(approved_fields, dict) or not approved_fields:
+    if not isinstance(approved_fields, dict):
+        raise ValueError("Approved placement fields must be provided as a mapping.")
+    if not approved_fields and not allow_empty:
         raise ValueError("Approve at least one placement field to save.")
     unexpected_fields = set(approved_fields) - APPROVED_FIELDS
     if unexpected_fields:
@@ -265,9 +291,162 @@ def _validate_approved_fields(
                 )
         if value is not None:
             validated[field] = value
-    if not validated:
+    if not validated and not allow_empty:
         raise ValueError("Approve at least one non-empty placement field to save.")
     return validated
+
+
+def finalize_uploaded_document(
+    file_name: str,
+    file_bytes: bytes,
+    document_company_name: Optional[str],
+    confirmed_company_name: str,
+    approved_fields: Dict[str, Any],
+    resolution: str,
+    existing_company_id: Optional[int] = None,
+    confirm_company_name: bool = False,
+) -> int:
+    """Save an approved upload and its company changes in one transaction."""
+    safe_name = _validate_upload(file_name, file_bytes)
+    if (
+        not isinstance(confirmed_company_name, str)
+        or not confirmed_company_name.strip()
+    ):
+        raise ValueError("Confirm or enter the company name before saving.")
+    confirmed_company_name = confirmed_company_name.strip()
+    if len(confirmed_company_name) > 150:
+        raise ValueError("Company name must be 150 characters or fewer.")
+    if document_company_name is not None and not isinstance(
+        document_company_name,
+        str,
+    ):
+        raise ValueError("The extracted document company name is invalid.")
+    if not isinstance(confirm_company_name, bool) or not confirm_company_name:
+        raise CompanyIdentityMismatchError(
+            "Confirm that the company name is correct before saving."
+        )
+    if resolution not in {"create", "update", "keep"}:
+        raise ValueError("Choose how to resolve the company before saving.")
+    if existing_company_id is not None and (
+        isinstance(existing_company_id, bool)
+        or not isinstance(existing_company_id, int)
+        or existing_company_id < 1
+    ):
+        raise ValueError("Select a valid existing company.")
+    if resolution == "create" and existing_company_id is not None:
+        raise ValueError("A new company cannot have an existing company ID.")
+    if resolution in {"update", "keep"} and existing_company_id is None:
+        raise ValueError("Select an existing company before continuing.")
+
+    if resolution == "keep":
+        approved_fields = {}
+    else:
+        approved_fields = _validate_approved_fields(
+            approved_fields,
+            allow_empty=resolution == "create",
+        )
+
+    connection = None
+    cursor = None
+    transaction_started = False
+    stored_path = None
+    try:
+        connection = get_connection()
+        connection.start_transaction()
+        transaction_started = True
+        cursor = connection.cursor(dictionary=True)
+        cursor.execute(
+            "SELECT company_id, company_name FROM companies FOR UPDATE"
+        )
+        matching_companies = [
+            company
+            for company in cursor.fetchall()
+            if company_names_match(
+                confirmed_company_name,
+                company.get("company_name"),
+            )
+        ]
+
+        if resolution == "create":
+            if matching_companies:
+                raise CompanyResolutionError(
+                    "A company with this name already exists. Review the existing "
+                    "company before saving."
+                )
+            target_company_id = company_service.insert_company_in_transaction(
+                cursor,
+                company_name=confirmed_company_name,
+                job_role=approved_fields.get("job_role"),
+                package=approved_fields.get("package"),
+                eligibility=approved_fields.get("eligibility"),
+                drive_date=approved_fields.get("drive_date"),
+                application_deadline=approved_fields.get("application_deadline"),
+                selection_process=approved_fields.get("selection_process"),
+                status=approved_fields.get("status", "Upcoming"),
+            )
+        else:
+            target_company = next(
+                (
+                    company
+                    for company in matching_companies
+                    if company["company_id"] == existing_company_id
+                ),
+                None,
+            )
+            if target_company is None:
+                raise CompanyResolutionError(
+                    "The company match has changed. Review the company name and "
+                    "choose the matching company again."
+                )
+            target_company_id = existing_company_id
+            if resolution == "update":
+                assignments = ", ".join(
+                    f"{field} = %s" for field in approved_fields
+                )
+                values = tuple(approved_fields.values()) + (target_company_id,)
+                cursor.execute(
+                    f"UPDATE companies SET {assignments} WHERE company_id = %s",
+                    values,
+                )
+
+        stored_name = f"{uuid4().hex}.pdf"
+        company_directory = UPLOADS_DIR / str(target_company_id)
+        company_directory.mkdir(parents=True, exist_ok=True)
+        stored_path = company_directory / stored_name
+        relative_path = (
+            Path("uploads") / str(target_company_id) / stored_name
+        ).as_posix()
+        stored_path.write_bytes(file_bytes)
+        cursor.execute(
+            """
+            INSERT INTO company_documents (
+                company_id, file_name, file_path, uploaded_at, processing_status
+            )
+            VALUES (%s, %s, %s, CURRENT_TIMESTAMP, %s)
+            """,
+            (
+                target_company_id,
+                safe_name,
+                relative_path,
+                STATUS_COMPLETED,
+            ),
+        )
+        connection.commit()
+        return target_company_id
+    except Exception:
+        if transaction_started:
+            connection.rollback()
+        if stored_path is not None:
+            try:
+                stored_path.unlink(missing_ok=True)
+            except OSError:
+                logger.exception("Could not remove untracked PDF %s", stored_path)
+        raise
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if connection is not None:
+            connection.close()
 
 
 def approve_document(
