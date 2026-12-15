@@ -4,3 +4,4 @@ python-dotenv
 plotly
 PyMuPDF
 requests
+chromadb
