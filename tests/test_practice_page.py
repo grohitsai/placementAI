@@ -92,8 +92,18 @@ class PracticePageTests(unittest.TestCase):
 		details=None,
 		question=None,
 		attempts=None,
+		revealed_question=None,
+		detail_calls=None,
 	):
 		question = question or question_record()
+
+		def get_details(question_id, reveal_answers=False):
+			if detail_calls is not None:
+				detail_calls.append((question_id, reveal_answers))
+			if reveal_answers and revealed_question is not None:
+				return revealed_question
+			return question
+
 		topics_by_category = {
 			"DSA Practice": ["Arrays"],
 			"SQL Practice": ["Joins"],
@@ -140,7 +150,7 @@ class PracticePageTests(unittest.TestCase):
 			),
 			patch(
 				"backend.practice_service.get_question_details",
-				return_value=question,
+				side_effect=get_details,
 			),
 			patch(
 				"backend.practice_service.get_session_question_attempts",
@@ -223,6 +233,22 @@ class PracticePageTests(unittest.TestCase):
 		self.assertEqual(len(page.get("plotly_chart")), 3)
 		self.assertTrue(any("Hash maps" in str(item.value) for item in page.dataframe))
 
+	def visible_text(self, page):
+		chunks = []
+		for kind in (
+			"markdown",
+			"code",
+			"caption",
+			"text",
+			"info",
+			"success",
+			"error",
+			"warning",
+		):
+			for element in page.get(kind):
+				chunks.append(str(getattr(element, "value", "")))
+		return "\n".join(chunks)
+
 	def test_coding_question_shows_details_without_editor_or_solution_submission(self):
 		question = question_record()
 		page = self.run_with_patches(self.patch_data(question=question))
@@ -233,6 +259,144 @@ class PracticePageTests(unittest.TestCase):
 		self.assertFalse(any("Write your solution" in item.label for item in page.text_area))
 		self.assertFalse(any(button.label == "Save solution" for button in page.button))
 		self.assertFalse(any(button.label == "Run tests" for button in page.button))
+
+	def test_not_started_and_in_progress_questions_hide_solutions_and_reveal_control(self):
+		for status in ("Not Started", "In Progress"):
+			with self.subTest(status=status):
+				question = question_record(progress_status=status)
+				calls = []
+				page = self.run_with_patches(
+					self.patch_data(
+						question=question,
+						revealed_question=question_record(progress_status=status),
+						detail_calls=calls,
+					)
+				)
+
+				self.assertEqual(len(page.exception), 0)
+				text = self.visible_text(page)
+				self.assertNotIn(
+					question["coding_details"]["reference_solution"],
+					text,
+				)
+				self.assertNotIn(
+					question["coding_details"]["solution_explanation"],
+					text,
+				)
+				self.assertFalse(
+					any(button.label == "Reveal Solution" for button in page.button)
+				)
+				self.assertFalse(any(reveal for _, reveal in calls))
+
+	def test_completed_coding_question_reveals_solution_only_after_button_click(self):
+		question = question_record(progress_status="Completed")
+		calls = []
+		with ExitStack() as stack:
+			for patcher in self.patch_data(
+				question=question,
+				revealed_question=question_record(progress_status="Completed"),
+				detail_calls=calls,
+			):
+				stack.enter_context(patcher)
+			page = self.run_page()
+
+			self.assertEqual(len(page.exception), 0)
+			text = self.visible_text(page)
+			self.assertNotIn(
+				question["coding_details"]["reference_solution"],
+				text,
+			)
+			self.assertNotIn(
+				question["coding_details"]["solution_explanation"],
+				text,
+			)
+			self.assertFalse(any(reveal for _, reveal in calls))
+			reveal_buttons = [
+				button for button in page.button if button.label == "Reveal Solution"
+			]
+			self.assertEqual(len(reveal_buttons), 1)
+
+			page.button(key="reveal_solution_question-1").click()
+			page.run(timeout=10)
+
+			self.assertEqual(len(page.exception), 0)
+			revealed_text = self.visible_text(page)
+			self.assertIn(
+				question["coding_details"]["reference_solution"],
+				revealed_text,
+			)
+			self.assertIn(
+				question["coding_details"]["solution_explanation"],
+				revealed_text,
+			)
+			self.assertTrue(any(reveal for _, reveal in calls))
+
+	def test_sql_completed_question_reveals_solution_only_after_button_click(self):
+		question_arguments = {
+			"category": "SQL Practice",
+			"question_kind": "sql",
+			"topic": "Joins",
+			"progress_status": "Completed",
+			"coding_details": None,
+			"sql_details": {
+				"reference_query": "SELECT name FROM customers;",
+				"solution_explanation": "Select the names.",
+			},
+			"dataset_tables": [
+				{
+					"table_name": "customers",
+					"columns": [{"name": "name", "type": "TEXT"}],
+					"rows": [["Amina"]],
+				}
+			],
+			"test_cases": [],
+		}
+		question = question_record(**question_arguments)
+		calls = []
+		with ExitStack() as stack:
+			for patcher in self.patch_data(
+				question=question,
+				revealed_question=question_record(**question_arguments),
+				detail_calls=calls,
+			):
+				stack.enter_context(patcher)
+			page = self.run_page()
+			page.selectbox(key="practice_question_category").set_value("SQL Practice")
+			page.run(timeout=10)
+
+			self.assertEqual(len(page.exception), 0)
+			self.assertTrue(
+				any("No query editor or execution" in item.value for item in page.caption)
+			)
+			text = self.visible_text(page)
+			self.assertNotIn(
+				question["sql_details"]["reference_query"],
+				text,
+			)
+			self.assertNotIn(
+				question["sql_details"]["solution_explanation"],
+				text,
+			)
+			self.assertFalse(any(reveal for _, reveal in calls))
+			reveal_buttons = [
+				button for button in page.button if button.label == "Reveal Solution"
+			]
+			self.assertEqual(len(reveal_buttons), 1)
+
+			page.button(key="reveal_solution_question-1").click()
+			page.run(timeout=10)
+
+			self.assertEqual(len(page.exception), 0)
+			revealed_text = self.visible_text(page)
+			self.assertIn(
+				question["sql_details"]["reference_query"],
+				revealed_text,
+			)
+			self.assertIn(
+				question["sql_details"]["solution_explanation"],
+				revealed_text,
+			)
+			self.assertTrue(any(reveal for _, reveal in calls))
 
 	def test_question_progress_filters_counts_and_saves_status(self):
 		question = question_record()

@@ -120,14 +120,10 @@ def create_practice_database():
 		INSERT INTO companies VALUES (1, 'Acme'), (2, 'Northwind');
 		"""
 	)
-	connection.executescript(
-		(
-			Path(__file__).resolve().parents[1]
-			/ "database"
-			/ "migrations"
-			/ "001_practice_question_bank.sql"
-		).read_text(encoding="utf-8")
-	)
+	for migration_path in sorted(
+		(Path(__file__).resolve().parents[1] / "database" / "migrations").glob("*.sql")
+	):
+		connection.executescript(migration_path.read_text(encoding="utf-8"))
 	connection.commit()
 	return connection
 

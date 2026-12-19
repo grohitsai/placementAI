@@ -142,6 +142,63 @@ class RAGTests(unittest.TestCase):
 
         self.assertEqual(set(self.collection.records), {"16:1:0", "15:3:1"})
 
+    def test_reindexing_same_document_replaces_previous_chunks(self):
+        with patch.object(rag, "embed_texts", return_value=[[0.1]]):
+            rag.replace_document_chunks(
+                15,
+                7,
+                "amazon.pdf",
+                [{"page_number": 1, "chunk_index": 0, "text": "old chunk"}],
+            )
+        with patch.object(rag, "embed_texts", return_value=[[0.2], [0.3]]):
+            rag.replace_document_chunks(
+                15,
+                7,
+                "amazon.pdf",
+                [
+                    {"page_number": 2, "chunk_index": 0, "text": "new chunk one"},
+                    {"page_number": 2, "chunk_index": 1, "text": "new chunk two"},
+                ],
+            )
+
+        self.assertEqual(set(self.collection.records), {"15:2:0", "15:2:1"})
+        self.assertEqual(
+            self.collection.records["15:2:0"]["document"],
+            "new chunk one",
+        )
+        self.assertEqual(
+            self.collection.records["15:2:1"]["embedding"],
+            [0.3],
+        )
+        self.assertEqual(
+            self.collection.deleted_filters,
+            [{"document_id": 15}, {"document_id": 15}],
+        )
+
+    def test_failed_embedding_does_not_delete_existing_chunks(self):
+        self.collection.records = {
+            "15:1:0": {
+                "document": "old page",
+                "metadata": {"document_id": 15, "company_id": 7},
+                "embedding": [1],
+            }
+        }
+        with patch.object(
+            rag,
+            "embed_texts",
+            side_effect=RuntimeError("Ollama is offline."),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Ollama is offline"):
+                rag.replace_document_chunks(
+                    15,
+                    7,
+                    "amazon.pdf",
+                    [{"page_number": 2, "chunk_index": 0, "text": "new chunk"}],
+                )
+
+        self.assertEqual(set(self.collection.records), {"15:1:0"})
+        self.assertEqual(self.collection.deleted_filters, [])
+
     def test_company_update_changes_metadata_without_new_embeddings(self):
         self.collection.records = {
             "15:1:0": {

@@ -124,6 +124,78 @@ def _validate_details(value: object) -> Dict[str, Optional[str]]:
     return details
 
 
+def _generation_model_missing(response: requests.Response) -> bool:
+    if getattr(response, "status_code", None) == 404:
+        return True
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    if not isinstance(body, dict):
+        return False
+    error_text = str(body.get("error", "")).lower()
+    return "model" in error_text and "not found" in error_text
+
+
+def generate_text(prompt: str) -> str:
+    """Generate a plain-text answer from Ollama for the supplied prompt."""
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("Prompt is required.")
+
+    try:
+        response = requests.post(
+            f"{OLLAMA_BASE_URL}/api/generate",
+            json={
+                "model": OLLAMA_MODEL,
+                "prompt": prompt,
+                "stream": False,
+                "options": {"temperature": 0},
+            },
+            timeout=OLLAMA_TIMEOUT_SECONDS,
+        )
+    except requests.ConnectionError as error:
+        raise OllamaUnavailableError(
+            f"Could not connect to Ollama at {OLLAMA_BASE_URL}. "
+            "Start Ollama and try again."
+        ) from error
+    except requests.Timeout as error:
+        raise OllamaUnavailableError(
+            "Ollama did not respond in time while generating an answer."
+        ) from error
+    except requests.RequestException as error:
+        raise OllamaUnavailableError(
+            "Ollama is unavailable or could not process the request."
+        ) from error
+
+    if _generation_model_missing(response):
+        raise OllamaUnavailableError(
+            f"Ollama model '{OLLAMA_MODEL}' is not installed. "
+            f"Install it with: ollama pull {OLLAMA_MODEL}"
+        )
+
+    try:
+        response.raise_for_status()
+    except requests.RequestException as error:
+        raise OllamaUnavailableError(
+            "Ollama rejected the generation request. Check that "
+            f"'{OLLAMA_MODEL}' is installed and Ollama is healthy."
+        ) from error
+
+    try:
+        payload = response.json()
+    except ValueError as error:
+        raise OllamaResponseError("Ollama returned an invalid response.") from error
+    if not isinstance(payload, dict):
+        raise OllamaResponseError("Ollama returned an invalid response.")
+
+    answer = payload.get("response")
+    if not isinstance(answer, str) or not answer.strip():
+        raise OllamaResponseError(
+            "Ollama returned an empty or invalid answer."
+        )
+    return answer.strip()
+
+
 def extract_company_details(document_text: str) -> Dict[str, Optional[str]]:
     """Extract only explicitly supported values from the provided document text."""
     if not isinstance(document_text, str) or not document_text.strip():

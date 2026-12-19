@@ -4,7 +4,7 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
-from ai import ollama_service
+from ai import embeddings, ollama_service, rag
 from backend import document_service
 from utils import pdf_extractor
 
@@ -117,16 +117,90 @@ class DocumentServiceTests(unittest.TestCase):
 
         get_connection.assert_not_called()
 
-    def test_processing_updates_status_and_returns_extracted_values(self):
+    def test_processing_updates_status_returns_details_and_indexes_pdf(self):
+        pdf_bytes = b"%PDF-1.7\ncontent"
+        pages = [(1, "Placement information"), (2, "Package details")]
+        chunks = [
+            {"page_number": 1, "chunk_index": 0, "text": "Placement information"},
+            {"page_number": 2, "chunk_index": 0, "text": "Package details"},
+        ]
         with tempfile.TemporaryDirectory() as temp_dir:
             pdf_path = Path(temp_dir) / "notice.pdf"
-            pdf_path.write_bytes(b"%PDF-1.7\ncontent")
+            pdf_path.write_bytes(pdf_bytes)
             status_updates = []
             details = {"job_role": "Engineer", "package": None}
             with patch.object(
                 document_service,
                 "_get_document",
-                return_value={"file_path": "uploads/7/notice.pdf"},
+                return_value={
+                    "document_id": 19,
+                    "company_id": 7,
+                    "file_name": "notice.pdf",
+                    "file_path": "uploads/7/notice.pdf",
+                },
+            ), patch.object(
+                document_service,
+                "_set_status",
+                side_effect=lambda document_id, status: status_updates.append(status),
+            ), patch.object(
+                document_service,
+                "_resolve_stored_path",
+                return_value=pdf_path,
+            ), patch.object(
+                pdf_extractor,
+                "extract_text_from_pdf_bytes",
+                return_value="Placement information",
+            ) as extract_text, patch.object(
+                pdf_extractor,
+                "extract_pages_from_pdf_bytes",
+                return_value=pages,
+            ) as extract_pages, patch.object(
+                pdf_extractor,
+                "chunk_page_texts",
+                return_value=chunks,
+            ) as chunk_page_texts, patch.object(
+                ollama_service,
+                "extract_company_details",
+                return_value=details,
+            ), patch.object(
+                rag,
+                "replace_document_chunks",
+            ) as replace_chunks:
+                result = document_service.process_document(19)
+
+        self.assertEqual(result, details)
+        extract_text.assert_called_once_with(pdf_bytes)
+        extract_pages.assert_called_once_with(pdf_bytes)
+        chunk_page_texts.assert_called_once_with(pages)
+        replace_chunks.assert_called_once_with(19, 7, "notice.pdf", chunks)
+        self.assertEqual(
+            status_updates,
+            [
+                document_service.STATUS_PROCESSING,
+                document_service.STATUS_REVIEW_REQUIRED,
+            ],
+        )
+
+    def test_processing_indexing_failure_marks_failed_and_can_be_retried(self):
+        pdf_bytes = b"%PDF-1.7\ncontent"
+        pages = [(1, "Placement information")]
+        chunks = [
+            {"page_number": 1, "chunk_index": 0, "text": "Placement information"}
+        ]
+        details = {"job_role": "Engineer", "package": None}
+        with tempfile.TemporaryDirectory() as temp_dir:
+            pdf_path = Path(temp_dir) / "notice.pdf"
+            pdf_path.write_bytes(pdf_bytes)
+            status_updates = []
+            with patch.object(
+                document_service,
+                "_get_document",
+                return_value={
+                    "document_id": 19,
+                    "company_id": 7,
+                    "file_name": "notice.pdf",
+                    "file_path": "uploads/7/notice.pdf",
+                },
             ), patch.object(
                 document_service,
                 "_set_status",
@@ -140,13 +214,77 @@ class DocumentServiceTests(unittest.TestCase):
                 "extract_text_from_pdf_bytes",
                 return_value="Placement information",
             ), patch.object(
+                pdf_extractor,
+                "extract_pages_from_pdf_bytes",
+                return_value=pages,
+            ), patch.object(
+                pdf_extractor,
+                "chunk_page_texts",
+                return_value=chunks,
+            ), patch.object(
                 ollama_service,
                 "extract_company_details",
                 return_value=details,
+            ), patch.object(
+                rag,
+                "replace_document_chunks",
+                side_effect=RuntimeError("Chroma is unavailable."),
             ):
+                with self.assertRaisesRegex(
+                    document_service.DocumentProcessingError,
+                    "Could not index the PDF for search",
+                ):
+                    document_service.process_document(19)
+
+            self.assertEqual(
+                status_updates,
+                [
+                    document_service.STATUS_PROCESSING,
+                    document_service.STATUS_FAILED,
+                ],
+            )
+            status_updates.clear()
+            with patch.object(
+                document_service,
+                "_get_document",
+                return_value={
+                    "document_id": 19,
+                    "company_id": 7,
+                    "file_name": "notice.pdf",
+                    "file_path": "uploads/7/notice.pdf",
+                },
+            ), patch.object(
+                document_service,
+                "_set_status",
+                side_effect=lambda document_id, status: status_updates.append(status),
+            ), patch.object(
+                document_service,
+                "_resolve_stored_path",
+                return_value=pdf_path,
+            ), patch.object(
+                pdf_extractor,
+                "extract_text_from_pdf_bytes",
+                return_value="Placement information",
+            ), patch.object(
+                pdf_extractor,
+                "extract_pages_from_pdf_bytes",
+                return_value=pages,
+            ), patch.object(
+                pdf_extractor,
+                "chunk_page_texts",
+                return_value=chunks,
+            ), patch.object(
+                ollama_service,
+                "extract_company_details",
+                return_value=details,
+            ), patch.object(
+                rag,
+                "replace_document_chunks",
+            ) as retry_index:
                 result = document_service.process_document(19)
 
         self.assertEqual(result, details)
+        retry_index.assert_called_once_with(19, 7, "notice.pdf", chunks)
         self.assertEqual(
             status_updates,
             [
@@ -168,7 +306,13 @@ class DocumentServiceTests(unittest.TestCase):
             ollama_service,
             "extract_company_details",
             return_value=details,
-        ), patch.object(document_service, "get_connection") as get_connection:
+        ), patch.object(
+            document_service,
+            "get_connection",
+        ) as get_connection, patch.object(
+            rag,
+            "replace_document_chunks",
+        ) as replace_chunks:
             result = document_service.extract_uploaded_pdf(
                 "placement.pdf",
                 b"%PDF-1.7\ncontent",
@@ -176,8 +320,10 @@ class DocumentServiceTests(unittest.TestCase):
 
         self.assertEqual(result, ("placement.pdf", details))
         get_connection.assert_not_called()
+        replace_chunks.assert_not_called()
 
     def test_finalize_creates_company_and_associates_completed_document(self):
+        pdf_bytes = b"%PDF-1.7\ncontent"
         cursor = FakeCursor(fetchall_results=[[]])
         connection = FakeConnection(cursor)
         with tempfile.TemporaryDirectory() as temp_dir, patch.object(
@@ -188,10 +334,13 @@ class DocumentServiceTests(unittest.TestCase):
             document_service,
             "get_connection",
             return_value=connection,
-        ):
+        ), patch.object(
+            document_service,
+            "_index_document_pdf",
+        ) as index_pdf:
             company_id = document_service.finalize_uploaded_document(
                 "amazon-drive.pdf",
-                b"%PDF-1.7\ncontent",
+                pdf_bytes,
                 "Amazon",
                 "Amazon",
                 {"job_role": "Engineer"},
@@ -202,6 +351,7 @@ class DocumentServiceTests(unittest.TestCase):
 
         self.assertEqual(company_id, 41)
         self.assertEqual(len(stored_files), 1)
+        index_pdf.assert_called_once_with(41, 41, "amazon-drive.pdf", pdf_bytes)
         self.assertIn("INSERT INTO companies", cursor.statements[1][0])
         self.assertIn("INSERT INTO company_documents", cursor.statements[2][0])
         self.assertEqual(cursor.statements[2][1][0], 41)
@@ -209,7 +359,146 @@ class DocumentServiceTests(unittest.TestCase):
         self.assertTrue(connection.committed)
         self.assertFalse(connection.rolled_back)
 
+    def test_finalize_indexes_saved_pdf_with_extracted_chunks(self):
+        pdf_bytes = b"%PDF-1.7\ncontent"
+        pages = [(1, "Amazon drive details")]
+        chunks = [
+            {"page_number": 1, "chunk_index": 0, "text": "Amazon drive details"}
+        ]
+        cursor = FakeCursor(fetchall_results=[[]])
+        connection = FakeConnection(cursor)
+        with tempfile.TemporaryDirectory() as temp_dir, patch.object(
+            document_service,
+            "UPLOADS_DIR",
+            Path(temp_dir),
+        ), patch.object(
+            document_service,
+            "get_connection",
+            return_value=connection,
+        ), patch.object(
+            pdf_extractor,
+            "extract_pages_from_pdf_bytes",
+            return_value=pages,
+        ) as extract_pages, patch.object(
+            pdf_extractor,
+            "chunk_page_texts",
+            return_value=chunks,
+        ) as chunk_page_texts, patch.object(
+            rag,
+            "replace_document_chunks",
+        ) as replace_chunks:
+            company_id = document_service.finalize_uploaded_document(
+                "amazon-drive.pdf",
+                pdf_bytes,
+                "Amazon",
+                "Amazon",
+                {"job_role": "Engineer"},
+                resolution="create",
+                confirm_company_name=True,
+            )
+
+        self.assertEqual(company_id, 41)
+        extract_pages.assert_called_once_with(pdf_bytes)
+        chunk_page_texts.assert_called_once_with(pages)
+        replace_chunks.assert_called_once_with(41, 41, "amazon-drive.pdf", chunks)
+        self.assertTrue(connection.committed)
+        self.assertFalse(connection.rolled_back)
+
+    def test_finalize_indexing_failure_rolls_back_and_can_be_retried(self):
+        pdf_bytes = b"%PDF-1.7\ncontent"
+        pages = [(1, "Amazon drive details")]
+        chunks = [
+            {"page_number": 1, "chunk_index": 0, "text": "Amazon drive details"}
+        ]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            cursor = FakeCursor(fetchall_results=[[]])
+            connection = FakeConnection(cursor)
+            with patch.object(
+                document_service,
+                "UPLOADS_DIR",
+                Path(temp_dir),
+            ), patch.object(
+                document_service,
+                "get_connection",
+                return_value=connection,
+            ), patch.object(
+                pdf_extractor,
+                "extract_pages_from_pdf_bytes",
+                return_value=pages,
+            ), patch.object(
+                pdf_extractor,
+                "chunk_page_texts",
+                return_value=chunks,
+            ), patch.object(
+                rag,
+                "replace_document_chunks",
+                side_effect=embeddings.EmbeddingUnavailableError(
+                    "Ollama is offline."
+                ),
+            ):
+                with self.assertRaisesRegex(
+                    document_service.DocumentProcessingError,
+                    "Could not index the PDF for search",
+                ):
+                    document_service.finalize_uploaded_document(
+                        "amazon-drive.pdf",
+                        pdf_bytes,
+                        "Amazon",
+                        "Amazon",
+                        {"job_role": "Engineer"},
+                        resolution="create",
+                        confirm_company_name=True,
+                    )
+
+            self.assertTrue(connection.rolled_back)
+            self.assertFalse(connection.committed)
+            self.assertFalse(list(Path(temp_dir).rglob("*.pdf")))
+
+            retry_cursor = FakeCursor(fetchall_results=[[]])
+            retry_connection = FakeConnection(retry_cursor)
+            with patch.object(
+                document_service,
+                "UPLOADS_DIR",
+                Path(temp_dir),
+            ), patch.object(
+                document_service,
+                "get_connection",
+                return_value=retry_connection,
+            ), patch.object(
+                pdf_extractor,
+                "extract_pages_from_pdf_bytes",
+                return_value=pages,
+            ), patch.object(
+                pdf_extractor,
+                "chunk_page_texts",
+                return_value=chunks,
+            ), patch.object(
+                rag,
+                "replace_document_chunks",
+            ) as retry_index:
+                company_id = document_service.finalize_uploaded_document(
+                    "amazon-drive.pdf",
+                    pdf_bytes,
+                    "Amazon",
+                    "Amazon",
+                    {"job_role": "Engineer"},
+                    resolution="create",
+                    confirm_company_name=True,
+                )
+
+            self.assertEqual(company_id, 41)
+            retry_index.assert_called_once_with(
+                41,
+                41,
+                "amazon-drive.pdf",
+                chunks,
+            )
+            self.assertTrue(retry_connection.committed)
+            self.assertFalse(retry_connection.rolled_back)
+            self.assertEqual(len(list(Path(temp_dir).glob("41/*.pdf"))), 1)
+
     def test_finalize_updates_only_approved_existing_company_fields(self):
+        pdf_bytes = b"%PDF-1.7\ncontent"
         cursor = FakeCursor(
             fetchall_results=[
                 [{"company_id": 8, "company_name": "Amazon"}],
@@ -224,10 +513,13 @@ class DocumentServiceTests(unittest.TestCase):
             document_service,
             "get_connection",
             return_value=connection,
-        ):
+        ), patch.object(
+            document_service,
+            "_index_document_pdf",
+        ) as index_pdf:
             company_id = document_service.finalize_uploaded_document(
                 "amazon-drive.pdf",
-                b"%PDF-1.7\ncontent",
+                pdf_bytes,
                 "Amazon",
                 "Amazon",
                 {"job_role": "Engineer"},
@@ -237,12 +529,14 @@ class DocumentServiceTests(unittest.TestCase):
             )
 
         self.assertEqual(company_id, 8)
+        index_pdf.assert_called_once_with(41, 8, "amazon-drive.pdf", pdf_bytes)
         self.assertIn("UPDATE companies SET job_role = %s", cursor.statements[1][0])
         self.assertEqual(cursor.statements[1][1], ("Engineer", 8))
         self.assertIn("INSERT INTO company_documents", cursor.statements[2][0])
         self.assertTrue(connection.committed)
 
     def test_finalize_keep_option_does_not_update_company_fields(self):
+        pdf_bytes = b"%PDF-1.7\ncontent"
         cursor = FakeCursor(
             fetchall_results=[
                 [{"company_id": 8, "company_name": "Amazon"}],
@@ -257,10 +551,13 @@ class DocumentServiceTests(unittest.TestCase):
             document_service,
             "get_connection",
             return_value=connection,
-        ):
+        ), patch.object(
+            document_service,
+            "_index_document_pdf",
+        ) as index_pdf:
             company_id = document_service.finalize_uploaded_document(
                 "amazon-drive.pdf",
-                b"%PDF-1.7\ncontent",
+                pdf_bytes,
                 "Amazon",
                 "Amazon",
                 {},
@@ -270,6 +567,7 @@ class DocumentServiceTests(unittest.TestCase):
             )
 
         self.assertEqual(company_id, 8)
+        index_pdf.assert_called_once_with(41, 8, "amazon-drive.pdf", pdf_bytes)
         self.assertFalse(
             any("UPDATE companies SET" in query for query, _ in cursor.statements)
         )
@@ -358,7 +656,12 @@ class DocumentServiceTests(unittest.TestCase):
             with patch.object(
                 document_service,
                 "_get_document",
-                return_value={"file_path": "uploads/7/notice.pdf"},
+                return_value={
+                    "document_id": 19,
+                    "company_id": 7,
+                    "file_name": "notice.pdf",
+                    "file_path": "uploads/7/notice.pdf",
+                },
             ), patch.object(
                 document_service,
                 "_set_status",
@@ -388,7 +691,12 @@ class DocumentServiceTests(unittest.TestCase):
             with patch.object(
                 document_service,
                 "_get_document",
-                return_value={"file_path": "uploads/7/notice.pdf"},
+                return_value={
+                    "document_id": 19,
+                    "company_id": 7,
+                    "file_name": "notice.pdf",
+                    "file_path": "uploads/7/notice.pdf",
+                },
             ), patch.object(
                 document_service,
                 "_set_status",
@@ -434,7 +742,13 @@ class DocumentServiceTests(unittest.TestCase):
             document_service,
             "get_connection",
             return_value=connection,
-        ):
+        ), patch.object(
+            rag,
+            "update_document_company",
+        ) as update_index, patch.object(
+            rag,
+            "replace_document_chunks",
+        ) as replace_chunks:
             document_service.approve_document(
                 19,
                 7,
@@ -445,6 +759,8 @@ class DocumentServiceTests(unittest.TestCase):
                 },
             )
 
+        update_index.assert_not_called()
+        replace_chunks.assert_not_called()
         company_update = cursor.statements[2]
         self.assertIn(
             "UPDATE companies SET job_role = %s, drive_date = %s",
@@ -505,7 +821,13 @@ class DocumentServiceTests(unittest.TestCase):
             document_service,
             "get_connection",
             return_value=connection,
-        ):
+        ), patch.object(
+            rag,
+            "update_document_company",
+        ) as update_index, patch.object(
+            rag,
+            "replace_document_chunks",
+        ) as replace_chunks:
             document_service.approve_document(
                 19,
                 8,
@@ -521,7 +843,68 @@ class DocumentServiceTests(unittest.TestCase):
             cursor.statements[3][1],
             (8, document_service.STATUS_COMPLETED, 19),
         )
+        update_index.assert_called_once_with(19, 8)
+        replace_chunks.assert_not_called()
         self.assertTrue(connection.committed)
+
+    def test_approval_reassignment_index_failure_rolls_back_and_can_be_retried(self):
+        initial_rows = [
+            {
+                "company_id": 7,
+                "processing_status": document_service.STATUS_REVIEW_REQUIRED,
+            },
+            {"company_id": 8, "company_name": "Amazon"},
+        ]
+        cursor = FakeCursor(fetch_results=list(initial_rows))
+        connection = FakeConnection(cursor)
+        with patch.object(
+            document_service,
+            "get_connection",
+            return_value=connection,
+        ), patch.object(
+            rag,
+            "update_document_company",
+            side_effect=RuntimeError("Chroma is unavailable."),
+        ) as update_index:
+            with self.assertRaisesRegex(
+                document_service.DocumentProcessingError,
+                "Could not update the document index for the new company",
+            ):
+                document_service.approve_document(
+                    19,
+                    8,
+                    "Amazon",
+                    {"job_role": "Engineer"},
+                )
+
+        update_index.assert_called_once_with(19, 8)
+        self.assertTrue(connection.rolled_back)
+        self.assertFalse(connection.committed)
+
+        retry_cursor = FakeCursor(fetch_results=list(initial_rows))
+        retry_connection = FakeConnection(retry_cursor)
+        with patch.object(
+            document_service,
+            "get_connection",
+            return_value=retry_connection,
+        ), patch.object(
+            rag,
+            "update_document_company",
+        ) as retry_update_index, patch.object(
+            rag,
+            "replace_document_chunks",
+        ) as replace_chunks:
+            document_service.approve_document(
+                19,
+                8,
+                "Amazon",
+                {"job_role": "Engineer"},
+            )
+
+        retry_update_index.assert_called_once_with(19, 8)
+        replace_chunks.assert_not_called()
+        self.assertTrue(retry_connection.committed)
+        self.assertFalse(retry_connection.rolled_back)
 
     def test_backend_requires_explicit_confirmation_for_unmatched_identity(self):
         cursor = FakeCursor(
@@ -538,7 +921,10 @@ class DocumentServiceTests(unittest.TestCase):
             document_service,
             "get_connection",
             return_value=connection,
-        ):
+        ), patch.object(
+            rag,
+            "update_document_company",
+        ) as update_index:
             document_service.approve_document(
                 19,
                 8,
@@ -547,6 +933,7 @@ class DocumentServiceTests(unittest.TestCase):
                 confirm_identity=True,
             )
 
+        update_index.assert_called_once_with(19, 8)
         self.assertTrue(connection.committed)
 
     def test_company_names_match_after_case_spacing_and_punctuation_normalization(self):

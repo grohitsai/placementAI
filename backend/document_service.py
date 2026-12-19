@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 from uuid import uuid4
 
-from ai import ollama_service
+from ai import ollama_service, rag
 from backend import company_service
 from database.mysql_connection import get_connection
 from utils import pdf_extractor
@@ -234,16 +234,56 @@ def _resolve_stored_path(file_path: str) -> Path:
     return resolved_path
 
 
+def _index_document_pdf(
+    document_id: int,
+    company_id: int,
+    file_name: str,
+    pdf_bytes: bytes,
+) -> None:
+    """Chunk and embed a PDF, replacing any chunks already stored for it."""
+    try:
+        pages = pdf_extractor.extract_pages_from_pdf_bytes(pdf_bytes)
+        chunks = pdf_extractor.chunk_page_texts(pages)
+        rag.replace_document_chunks(
+            document_id,
+            company_id,
+            file_name,
+            chunks,
+        )
+    except DocumentProcessingError:
+        raise
+    except Exception as error:
+        raise DocumentProcessingError(
+            f"Could not index the PDF for search: {error}"
+        ) from error
+
+
+def _update_document_index_company(document_id: int, company_id: int) -> None:
+    """Update stored chunk company metadata without re-embedding the document."""
+    try:
+        rag.update_document_company(document_id, company_id)
+    except Exception as error:
+        raise DocumentProcessingError(
+            "Could not update the document index for the new company: "
+            f"{error}"
+        ) from error
+
+
 def process_document(document_id: int) -> Dict[str, Optional[str]]:
-    """Extract PDF text and request placement details from the configured model."""
+    """Extract PDF text, request placement details, and index the PDF."""
     document = _get_document(document_id)
     _set_status(document_id, STATUS_PROCESSING)
     try:
         pdf_path = _resolve_stored_path(document["file_path"])
-        document_text = pdf_extractor.extract_text_from_pdf_bytes(
-            pdf_path.read_bytes()
-        )
+        pdf_bytes = pdf_path.read_bytes()
+        document_text = pdf_extractor.extract_text_from_pdf_bytes(pdf_bytes)
         extracted_details = ollama_service.extract_company_details(document_text)
+        _index_document_pdf(
+            document_id,
+            document.get("company_id"),
+            document.get("file_name"),
+            pdf_bytes,
+        )
     except (
         OSError,
         DocumentProcessingError,
@@ -431,6 +471,21 @@ def finalize_uploaded_document(
                 STATUS_COMPLETED,
             ),
         )
+        document_id = cursor.lastrowid
+        if (
+            isinstance(document_id, bool)
+            or not isinstance(document_id, int)
+            or document_id < 1
+        ):
+            raise DocumentProcessingError(
+                "Could not determine the saved document ID for indexing."
+            )
+        _index_document_pdf(
+            document_id,
+            target_company_id,
+            safe_name,
+            file_bytes,
+        )
         connection.commit()
         return target_company_id
     except Exception:
@@ -532,6 +587,8 @@ def approve_document(
             "WHERE document_id = %s",
             (target_company_id, STATUS_COMPLETED, document_id),
         )
+        if document["company_id"] != target_company_id:
+            _update_document_index_company(document_id, target_company_id)
         connection.commit()
     except Exception:
         if transaction_started:

@@ -31,7 +31,7 @@ def _submit_message(message: str) -> None:
         st.session_state[MESSAGES_KEY].append(
             {"role": "assistant", "content": response}
         )
-        st.session_state.pop(NOTICE_KEY, None)
+        st.session_state[NOTICE_KEY] = None
 
 
 @st.dialog("Clear conversation?")

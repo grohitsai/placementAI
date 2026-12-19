@@ -11,7 +11,7 @@ from database.seed_practice_question_bank import seed_question_bank
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_PATH = ROOT / "database" / "question_bank_v1.json"
-MIGRATION_PATH = ROOT / "database" / "migrations" / "001_practice_question_bank.sql"
+MIGRATIONS_DIR = ROOT / "database" / "migrations"
 
 
 class SQLiteCursorAdapter:
@@ -93,7 +93,8 @@ def create_question_bank_database():
 		) VALUES (201, 'DSA Practice', 'Arrays', 'Started');
 		"""
 	)
-	connection.executescript(MIGRATION_PATH.read_text(encoding="utf-8"))
+	for migration_path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+		connection.executescript(migration_path.read_text(encoding="utf-8"))
 	connection.commit()
 	return connection
 
@@ -170,6 +171,77 @@ class PracticeQuestionBankTests(unittest.TestCase):
 					bundle["test_cases"][0]["expected_output"],
 				)
 				self.assertTrue(result["is_correct"])
+
+	def test_coding_and_sql_solutions_are_hidden_until_deliberate_reveal(self):
+		seed_question_bank(self.adapter, CATALOG_PATH)
+		for category in ("DSA Practice", "SQL Practice"):
+			questions = practice_service.get_question_list(category)
+			self.assertTrue(questions)
+			for question in questions:
+				with self.subTest(category=category, question=question["title"]):
+					public_question = practice_service.get_question_details(
+						question["question_id"]
+					)
+					revealed_question = practice_service.get_question_details(
+						question["question_id"],
+						reveal_answers=True,
+					)
+					self.assertNotIn("explanation", public_question)
+					self.assertEqual(public_question["prompt"], question["prompt"])
+					self.assertTrue(public_question["test_cases"])
+					self.assertIn("input_payload", public_question["test_cases"][0])
+					public_json = json.dumps(public_question)
+					if category == "DSA Practice":
+						details = public_question["coding_details"]
+						self.assertIsNotNone(details)
+						for field in (
+							"input_description",
+							"output_description",
+							"constraints_text",
+							"starter_code",
+						):
+							self.assertIn(field, details)
+						for hidden_field in (
+							"reference_solution",
+							"solution_explanation",
+						):
+							self.assertNotIn(hidden_field, details)
+						self.assertIn("expected_output", public_question["test_cases"][0])
+						revealed_details = revealed_question["coding_details"]
+						self.assertTrue(revealed_details["reference_solution"])
+						self.assertTrue(revealed_details["solution_explanation"])
+						self.assertNotIn(
+							revealed_details["reference_solution"],
+							public_json,
+						)
+						self.assertNotIn(
+							revealed_details["solution_explanation"],
+							public_json,
+						)
+					else:
+						details = public_question["sql_details"]
+						self.assertIsNotNone(details)
+						for hidden_field in (
+							"reference_query",
+							"solution_explanation",
+						):
+							self.assertNotIn(hidden_field, details)
+						self.assertTrue(public_question["dataset_tables"])
+						self.assertTrue(
+							public_question["dataset_tables"][0]["columns"]
+						)
+						self.assertTrue(public_question["dataset_tables"][0]["rows"])
+						revealed_details = revealed_question["sql_details"]
+						self.assertTrue(revealed_details["reference_query"])
+						self.assertTrue(revealed_details["solution_explanation"])
+						self.assertNotIn(
+							revealed_details["reference_query"],
+							public_json,
+						)
+						self.assertNotIn(
+							revealed_details["solution_explanation"],
+							public_json,
+						)
 
 	def test_mcq_and_coding_attempts_are_recorded_and_session_result_is_derived(self):
 		seed_question_bank(self.adapter, CATALOG_PATH)
@@ -262,6 +334,13 @@ class PracticeQuestionBankTests(unittest.TestCase):
 		)
 		self.assertEqual(initial[0]["progress_status"], "Not Started")
 
+		sessions_before = self.database.execute(
+			"SELECT COUNT(*) FROM practice_sessions"
+		).fetchone()[0]
+		attempts_before = self.database.execute(
+			"SELECT COUNT(*) FROM practice_question_attempts"
+		).fetchone()[0]
+
 		practice_service.set_question_progress(question["question_id"], "In Progress")
 		progress = practice_service.get_question_progress(
 			"DSA Practice",
@@ -269,11 +348,23 @@ class PracticeQuestionBankTests(unittest.TestCase):
 		)
 		self.assertEqual(progress[0]["progress_status"], "In Progress")
 		stored = self.database.execute(
-			"SELECT attempt_status, submitted_answer, is_correct, score_awarded, execution_output "
-			"FROM practice_question_attempts WHERE question_id = ?",
+			"SELECT status, created_at IS NOT NULL, updated_at IS NOT NULL "
+			"FROM practice_question_progress WHERE question_id = ?",
 			(question["question_id"],),
 		).fetchone()
-		self.assertEqual(stored, ("In Progress", None, None, None, None))
+		self.assertEqual(stored, ("In Progress", 1, 1))
+		self.assertEqual(
+			self.database.execute(
+				"SELECT COUNT(*) FROM practice_question_attempts"
+			).fetchone()[0],
+			attempts_before,
+		)
+		self.assertEqual(
+			self.database.execute(
+				"SELECT COUNT(*) FROM practice_sessions"
+			).fetchone()[0],
+			sessions_before,
+		)
 		self.assertEqual(practice_service.get_practice_summary()["attempted_questions"], 0)
 		array_performance = next(
 			row
@@ -293,10 +384,22 @@ class PracticeQuestionBankTests(unittest.TestCase):
 		self.assertEqual([row["question_id"] for row in progress], [question["question_id"]])
 		self.assertEqual(
 			self.database.execute(
-				"SELECT COUNT(*) FROM practice_question_attempts WHERE question_id = ?",
+				"SELECT COUNT(*) FROM practice_question_progress WHERE question_id = ?",
 				(question["question_id"],),
 			).fetchone()[0],
 			1,
+		)
+		self.assertEqual(
+			self.database.execute(
+				"SELECT COUNT(*) FROM practice_question_attempts"
+			).fetchone()[0],
+			attempts_before,
+		)
+		self.assertEqual(
+			self.database.execute(
+				"SELECT COUNT(*) FROM practice_sessions"
+			).fetchone()[0],
+			sessions_before,
 		)
 
 	def test_legacy_submitted_code_is_shown_in_progress_without_modification(self):

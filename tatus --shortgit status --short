@@ -1,0 +1,169 @@
+warning: in the working copy of 'backend/chatbot_service.py', LF will be replaced by CRLF the next time Git touches it
+[1mdiff --git a/ai/ollama_service.py b/ai/ollama_service.py[m
+[1mindex 8c056ae..6aa6148 100644[m
+[1m--- a/ai/ollama_service.py[m
+[1m+++ b/ai/ollama_service.py[m
+[36m@@ -124,6 +124,78 @@[m [mdef _validate_details(value: object) -> Dict[str, Optional[str]]:[m
+     return details[m
+ [m
+ [m
+[32m+[m[32mdef _generation_model_missing(response: requests.Response) -> bool:[m
+[32m+[m[32m    if getattr(response, "status_code", None) == 404:[m
+[32m+[m[32m        return True[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        body = response.json()[m
+[32m+[m[32m    except ValueError:[m
+[32m+[m[32m        return False[m
+[32m+[m[32m    if not isinstance(body, dict):[m
+[32m+[m[32m        return False[m
+[32m+[m[32m    error_text = str(body.get("error", "")).lower()[m
+[32m+[m[32m    return "model" in error_text and "not found" in error_text[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef generate_text(prompt: str) -> str:[m
+[32m+[m[32m    """Generate a plain-text answer from Ollama for the supplied prompt."""[m
+[32m+[m[32m    if not isinstance(prompt, str) or not prompt.strip():[m
+[32m+[m[32m        raise ValueError("Prompt is required.")[m
+[32m+[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        response = requests.post([m
+[32m+[m[32m            f"{OLLAMA_BASE_URL}/api/generate",[m
+[32m+[m[32m            json={[m
+[32m+[m[32m                "model": OLLAMA_MODEL,[m
+[32m+[m[32m                "prompt": prompt,[m
+[32m+[m[32m                "stream": False,[m
+[32m+[m[32m                "options": {"temperature": 0},[m
+[32m+[m[32m            },[m
+[32m+[m[32m            timeout=OLLAMA_TIMEOUT_SECONDS,[m
+[32m+[m[32m        )[m
+[32m+[m[32m    except requests.ConnectionError as error:[m
+[32m+[m[32m        raise OllamaUnavailableError([m
+[32m+[m[32m            f"Could not connect to Ollama at {OLLAMA_BASE_URL}. "[m
+[32m+[m[32m            "Start Ollama and try again."[m
+[32m+[m[32m        ) from error[m
+[32m+[m[32m    except requests.Timeout as error:[m
+[32m+[m[32m        raise OllamaUnavailableError([m
+[32m+[m[32m            "Ollama did not respond in time while generating an answer."[m
+[32m+[m[32m        ) from error[m
+[32m+[m[32m    except requests.RequestException as error:[m
+[32m+[m[32m        raise OllamaUnavailableError([m
+[32m+[m[32m            "Ollama is unavailable or could not process the request."[m
+[32m+[m[32m        ) from error[m
+[32m+[m
+[32m+[m[32m    if _generation_model_missing(response):[m
+[32m+[m[32m        raise OllamaUnavailableError([m
+[32m+[m[32m            f"Ollama model '{OLLAMA_MODEL}' is not installed. "[m
+[32m+[m[32m            f"Install it with: ollama pull {OLLAMA_MODEL}"[m
+[32m+[m[32m        )[m
+[32m+[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        response.raise_for_status()[m
+[32m+[m[32m    except requests.RequestException as error:[m
+[32m+[m[32m        raise OllamaUnavailableError([m
+[32m+[m[32m            "Ollama rejected the generation request. Check that "[m
+[32m+[m[32m            f"'{OLLAMA_MODEL}' is installed and Ollama is healthy."[m
+[32m+[m[32m        ) from error[m
+[32m+[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        payload = response.json()[m
+[32m+[m[32m    except ValueError as error:[m
+[32m+[m[32m        raise OllamaResponseError("Ollama returned an invalid response.") from error[m
+[32m+[m[32m    if not isinstance(payload, dict):[m
+[32m+[m[32m        raise OllamaResponseError("Ollama returned an invalid response.")[m
+[32m+[m
+[32m+[m[32m    answer = payload.get("response")[m
+[32m+[m[32m    if not isinstance(answer, str) or not answer.strip():[m
+[32m+[m[32m        raise OllamaResponseError([m
+[32m+[m[32m            "Ollama returned an empty or invalid answer."[m
+[32m+[m[32m        )[m
+[32m+[m[32m    return answer.strip()[m
+[32m+[m
+[32m+[m
+ def extract_company_details(document_text: str) -> Dict[str, Optional[str]]:[m
+     """Extract only explicitly supported values from the provided document text."""[m
+     if not isinstance(document_text, str) or not document_text.strip():[m
+[1mdiff --git a/backend/chatbot_service.py b/backend/chatbot_service.py[m
+[1mindex bd6ffae..b556f9b 100644[m
+[1m--- a/backend/chatbot_service.py[m
+[1m+++ b/backend/chatbot_service.py[m
+[36m@@ -1,12 +1,75 @@[m
+[32m+[m[32mfrom typing import Dict, List[m
+[32m+[m
+[32m+[m[32mfrom ai import ollama_service, rag[m
+[32m+[m
+[32m+[m
+[32m+[m[32mEMPTY_DOCUMENTS_RESPONSE = ([m
+[32m+[m[32m    "The uploaded placement documents do not contain enough information "[m
+[32m+[m[32m    "to answer that question."[m
+[32m+[m[32m)[m
+[32m+[m
+[32m+[m
+ class ChatbotUnavailableError(RuntimeError):[m
+     """Raised when response generation is unavailable."""[m
+ [m
+ [m
+[32m+[m[32mdef _format_source_citations(chunks: List[Dict[str, object]]) -> str:[m
+[32m+[m[32m    citations = [][m
+[32m+[m[32m    seen = set()[m
+[32m+[m[32m    for chunk in chunks:[m
+[32m+[m[32m        if not isinstance(chunk, dict):[m
+[32m+[m[32m            continue[m
+[32m+[m[32m        file_name = chunk.get("file_name") or "unknown file"[m
+[32m+[m[32m        page_number = chunk.get("page_number")[m
+[32m+[m[32m        page_label = ([m
+[32m+[m[32m            f"page {page_number}"[m
+[32m+[m[32m            if page_number is not None[m
+[32m+[m[32m            else "unknown page"[m
+[32m+[m[32m        )[m
+[32m+[m[32m        citation = f"- {file_name}, {page_label}"[m
+[32m+[m[32m        if citation in seen:[m
+[32m+[m[32m            continue[m
+[32m+[m[32m        seen.add(citation)[m
+[32m+[m[32m        citations.append(citation)[m
+[32m+[m[32m    if not citations:[m
+[32m+[m[32m        return ""[m
+[32m+[m[32m    return "Sources:\n" + "\n".join(citations)[m
+[32m+[m
+[32m+[m
+ def generate_response(message: str) -> str:[m
+[31m-    """Generate an assistant response when a model provider is configured."""[m
+[32m+[m[32m    """Answer a placement question using retrieved PDF excerpts."""[m
+     if not isinstance(message, str) or not message.strip():[m
+         raise ValueError("A non-empty message is required.")[m
+[32m+[m[32m    question = message.strip()[m
+[32m+[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        chunks = rag.retrieve_relevant_chunks(question)[m
+[32m+[m[32m    except Exception as error:[m
+[32m+[m[32m        raise ChatbotUnavailableError([m
+[32m+[m[32m            "Could not search the uploaded placement documents: "[m
+[32m+[m[32m            f"{error}"[m
+[32m+[m[32m        ) from error[m
+[32m+[m
+[32m+[m[32m    if not chunks:[m
+[32m+[m[32m        return EMPTY_DOCUMENTS_RESPONSE[m
+[32m+[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        prompt = rag.build_grounded_prompt(question, chunks)[m
+[32m+[m[32m    except Exception as error:[m
+[32m+[m[32m        raise ChatbotUnavailableError([m
+[32m+[m[32m            f"Could not prepare the placement document context: {error}"[m
+[32m+[m[32m        ) from error[m
+[32m+[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        answer = ollama_service.generate_text(prompt)[m
+[32m+[m[32m    except ollama_service.OllamaUnavailableError as error:[m
+[32m+[m[32m        raise ChatbotUnavailableError(str(error)) from error[m
+[32m+[m[32m    except ollama_service.OllamaResponseError as error:[m
+[32m+[m[32m        raise ChatbotUnavailableError([m
+[32m+[m[32m            f"The AI model returned an invalid response: {error}"[m
+[32m+[m[32m        ) from error[m
+ [m
+[31m-    raise ChatbotUnavailableError([m
+[31m-        "AI response generation is not configured; no response was generated."[m
+[31m-    )[m
+[32m+[m[32m    citations = _format_source_citations(chunks)[m
+[32m+[m[32m    if citations:[m
+[32m+[m[32m        return f"{answer}\n\n{citations}"[m
+[32m+[m[32m    return answer[m
+[1mdiff --git a/backend/

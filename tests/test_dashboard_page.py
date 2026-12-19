@@ -120,8 +120,7 @@ class DashboardPageTests(unittest.TestCase):
             "database.mysql_connection.get_connection",
             return_value=Connection(),
         ):
-            app = AppTest.from_file(self.app_path).run()
-            return app.switch_page("pages/dashboard.py").run()
+            return AppTest.from_file(self.app_path).run()
 
     def test_dashboard_renders_database_sections_and_summary_metrics(self):
         with patch(
@@ -176,7 +175,6 @@ class DashboardPageTests(unittest.TestCase):
             "backend.dashboard_service.update_task_status"
         ) as update_status:
             page = AppTest.from_file(self.app_path).run()
-            page = page.switch_page("pages/dashboard.py").run()
             complete_button = next(
                 button
                 for button in page.button

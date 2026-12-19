@@ -262,14 +262,22 @@ def get_question_details(
                 "FROM practice_coding_details WHERE question_id = %s",
                 (question_id,),
             )
-            question["coding_details"] = cursor.fetchone()
+            coding_details = cursor.fetchone()
+            if not reveal_answers and coding_details is not None:
+                coding_details.pop("reference_solution", None)
+                coding_details.pop("solution_explanation", None)
+            question["coding_details"] = coding_details
         elif question["question_kind"] == "sql":
             cursor.execute(
                 "SELECT reference_query, solution_explanation "
                 "FROM practice_sql_details WHERE question_id = %s",
                 (question_id,),
             )
-            question["sql_details"] = cursor.fetchone()
+            sql_details = cursor.fetchone()
+            if not reveal_answers and sql_details is not None:
+                sql_details.pop("reference_query", None)
+                sql_details.pop("solution_explanation", None)
+            question["sql_details"] = sql_details
             cursor.execute(
                 "SELECT table_name, columns_json, rows_json "
                 "FROM practice_sql_dataset_tables WHERE dataset_id = %s "
@@ -420,19 +428,12 @@ def get_question_progress(
             """
             SELECT question.question_id, question.category, question.question_kind,
                 question.topic, question.difficulty, question.title, question.prompt,
-                progress.attempt_status AS saved_progress,
+                progress.status AS saved_progress,
                 legacy.submitted_answer AS legacy_answer,
                 legacy.is_correct AS legacy_correct
             FROM practice_questions AS question
-            LEFT JOIN practice_question_attempts AS progress
-                ON progress.attempt_id = (
-                    SELECT state.attempt_id
-                    FROM practice_question_attempts AS state
-                    WHERE state.question_id = question.question_id
-                    AND state.attempt_status IN ('Not Started', 'In Progress', 'Completed')
-                    ORDER BY state.attempted_at DESC, state.attempt_id DESC
-                    LIMIT 1
-                )
+            LEFT JOIN practice_question_progress AS progress
+                ON progress.question_id = question.question_id
             LEFT JOIN practice_question_attempts AS legacy
                 ON legacy.attempt_id = (
                     SELECT answer.attempt_id
@@ -450,14 +451,14 @@ def get_question_progress(
         questions = cursor.fetchall()
     for question in questions:
         if question["saved_progress"] in QUESTION_PROGRESS_STATUSES:
-            status = question["saved_progress"]
+            progress_status = question["saved_progress"]
         elif question["legacy_answer"] and question["legacy_correct"] is None:
-            status = "In Progress"
+            progress_status = "In Progress"
         elif question["legacy_correct"] is not None:
-            status = "Completed"
+            progress_status = "Completed"
         else:
-            status = "Not Started"
-        question["progress_status"] = status
+            progress_status = "Not Started"
+        question["progress_status"] = progress_status
         question.pop("saved_progress", None)
         question.pop("legacy_answer", None)
         question.pop("legacy_correct", None)
@@ -469,76 +470,40 @@ def get_question_progress(
 
 
 def set_question_progress(question_id: str, status: str) -> None:
-    """Persist question progress without storing an answer or grading result."""
+    """Persist question progress without creating sessions or answer attempts."""
     if status not in QUESTION_PROGRESS_STATUSES:
         raise ValueError("Status must be Not Started, In Progress, or Completed.")
     with _transaction(dictionary=True) as (_, cursor):
         cursor.execute(
-            "SELECT category, topic FROM practice_questions "
+            "SELECT question_id FROM practice_questions "
             "WHERE question_id = %s AND is_active = TRUE FOR UPDATE",
             (question_id,),
         )
-        question = cursor.fetchone()
-        if question is None:
+        if cursor.fetchone() is None:
             raise ValueError("This practice question is not available.")
         cursor.execute(
-            """
-            SELECT attempt_id
-            FROM practice_question_attempts
-            WHERE question_id = %s
-            AND attempt_status IN ('Not Started', 'In Progress', 'Completed')
-            ORDER BY attempted_at DESC, attempt_id DESC
-            LIMIT 1
-            FOR UPDATE
-            """,
+            "SELECT question_id FROM practice_question_progress "
+            "WHERE question_id = %s FOR UPDATE",
             (question_id,),
         )
-        progress_row = cursor.fetchone()
-        if progress_row is not None:
-            cursor.execute(
-                "UPDATE practice_question_attempts "
-                "SET attempt_status = %s, attempted_at = CURRENT_TIMESTAMP "
-                "WHERE attempt_id = %s",
-                (status, progress_row["attempt_id"]),
-            )
-            return
-
-        cursor.execute(
-            """
-            SELECT session_id
-            FROM practice_sessions
-            WHERE session_type = %s AND topic = %s AND status = %s
-            ORDER BY started_at DESC, session_id DESC
-            LIMIT 1
-            FOR UPDATE
-            """,
-            (question["category"], question["topic"], SESSION_STARTED),
-        )
-        session = cursor.fetchone()
-        if session is None:
+        existing_progress = cursor.fetchone()
+        if existing_progress is None:
             cursor.execute(
                 """
-                INSERT INTO practice_sessions (company_id, session_type, topic, status)
-                VALUES (NULL, %s, %s, %s)
+                INSERT INTO practice_question_progress (question_id, status)
+                VALUES (%s, %s)
                 """,
-                (question["category"], question["topic"], SESSION_STARTED),
+                (question_id, status),
             )
-            session_id = cursor.lastrowid
         else:
-            session_id = session["session_id"]
-        attempt_number = _next_attempt_number(cursor, session_id, question_id)
-        _insert_question_attempt(
-            cursor,
-            session_id,
-            question_id,
-            attempt_number,
-            None,
-            None,
-            None,
-            None,
-            None,
-            status,
-        )
+            cursor.execute(
+                """
+                UPDATE practice_question_progress
+                SET status = %s, updated_at = CURRENT_TIMESTAMP
+                WHERE question_id = %s
+                """,
+                (status, question_id),
+            )
 
 
 def submit_mcq_attempt(

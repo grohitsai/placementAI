@@ -247,6 +247,30 @@ def _session_table_rows(sessions: List[Dict]) -> List[Dict]:
 	]
 
 
+def _render_revealed_solution(question_id: str) -> None:
+	try:
+		revealed = practice_service.get_question_details(
+			question_id,
+			reveal_answers=True,
+		)
+	except MySQLError:
+		_handle_database_error("reveal the question solution")
+		return
+	if revealed is None:
+		st.warning("This question is no longer available.")
+		return
+	if revealed["question_kind"] == "coding":
+		details = revealed.get("coding_details") or {}
+		st.write("**Reference solution**")
+		st.code(details.get("reference_solution") or "", language="python")
+		st.write(f"**Explanation:** {details.get('solution_explanation') or 'No explanation available.'}")
+	elif revealed["question_kind"] == "sql":
+		details = revealed.get("sql_details") or {}
+		st.write("**Reference query**")
+		st.code(details.get("reference_query") or "", language="sql")
+		st.write(f"**Explanation:** {details.get('solution_explanation') or 'No explanation available.'}")
+
+
 def _show_question_review(question: Dict, attempt: Dict) -> None:
 	if question["question_kind"] == "mcq":
 		if attempt["is_correct"]:
@@ -266,13 +290,11 @@ def _show_question_review(question: Dict, attempt: Dict) -> None:
 		st.write(f"**Explanation:** {review['explanation']}")
 	elif question["question_kind"] == "coding":
 		st.info("Your solution was saved. Code is not executed or automatically evaluated.")
-		review = practice_service.get_question_details(
-			question["question_id"],
-			reveal_answers=True,
-		)
-		st.write("**Reference solution**")
-		st.code(review["coding_details"]["reference_solution"], language="python")
-		st.write(f"**Explanation:** {review['coding_details']['solution_explanation']}")
+		if st.button(
+			"Reveal Solution",
+			key=f"reveal_review_solution_{question['question_id']}",
+		):
+			_render_revealed_solution(question["question_id"])
 	elif question["question_kind"] == "sql":
 		if attempt["is_correct"]:
 			st.success("Your result matches the expected result.")
@@ -283,13 +305,11 @@ def _show_question_review(question: Dict, attempt: Dict) -> None:
 			output = json.loads(attempt["execution_output"])
 			st.write("**Your query result**")
 			st.dataframe(output["rows"], column_config=None, hide_index=True, width="stretch")
-		review = practice_service.get_question_details(
-			question["question_id"],
-			reveal_answers=True,
-		)
-		st.write("**Reference query**")
-		st.code(review["sql_details"]["reference_query"], language="sql")
-		st.write(f"**Explanation:** {review['sql_details']['solution_explanation']}")
+		if st.button(
+			"Reveal Solution",
+			key=f"reveal_review_solution_{question['question_id']}",
+		):
+			_render_revealed_solution(question["question_id"])
 
 
 def _render_question(question: Dict, session_id: int, attempts: List[Dict]) -> None:
@@ -319,7 +339,6 @@ def _render_question(question: Dict, session_id: int, attempts: List[Dict]) -> N
 			width="stretch",
 		)
 		st.caption("Solve this problem in your own IDE or an external coding platform. PlacementAI does not run or evaluate code.")
-		st.write(f"**Approach:** {details.get('solution_explanation') or question.get('explanation') or 'No explanation available.'}")
 	elif question["question_kind"] == "mcq":
 		option_names = {
 			option["option_id"]: f"{option['option_key']}. {option['option_text']}"
@@ -366,9 +385,6 @@ def _render_question(question: Dict, session_id: int, attempts: List[Dict]) -> N
 					f"{column['name']} {column['type']}"
 					for column in table["columns"]
 				))
-		with st.expander("Reference query and explanation"):
-			st.code(question["sql_details"]["reference_query"], language="sql")
-			st.write(question["sql_details"]["solution_explanation"])
 	if latest_attempt is not None:
 		st.caption(f"Attempt {latest_attempt['attempt_number']}")
 		_show_question_review(question, latest_attempt)
@@ -467,6 +483,11 @@ def _render_question_progress(category: str) -> None:
 					_handle_database_error("save question progress")
 				else:
 					st.rerun()
+			if status == "Completed" and st.button(
+				"Reveal Solution",
+				key=f"reveal_solution_{question_id}",
+			):
+				_render_revealed_solution(question_id)
 
 
 def _render_question_session(companies: List[Dict]) -> None:

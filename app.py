@@ -1,22 +1,19 @@
-
 import streamlit as st
-from database.mysql_connection import get_connection
 
 st.set_page_config(
     page_title="PlacementAI",
     page_icon="🎯",
-    layout="wide"
+    layout="wide",
 )
 
-st.title("🎯 PlacementAI")
-st.subheader("Your Personal Campus Placement Preparation Assistant")
-
-st.write("Welcome to PlacementAI!")
-
-try:
-    connection = get_connection()
-    st.success("Successfully connected to PlacementAI database!")
-    connection.close()
-
-except Exception as e:
-    st.error(f"Database connection failed: {e}")
+navigation = st.navigation(
+    [
+        st.Page("pages/dashboard.py", title="Dashboard", default=True),
+        st.Page("pages/companies.py", title="Companies"),
+        st.Page("pages/calendar.py", title="Calendar"),
+        st.Page("pages/study_planner.py", title="Study Planner"),
+        st.Page("pages/practice.py", title="Practice"),
+        st.Page("pages/assistant.py", title="AI Assistant"),
+    ]
+)
+navigation.run()

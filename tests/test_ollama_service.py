@@ -8,13 +8,17 @@ from ai import ollama_service
 
 
 class FakeResponse:
-    def __init__(self, value):
+    def __init__(self, value, status_code=200):
         self.value = value
+        self.status_code = status_code
 
     def raise_for_status(self):
-        pass
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"HTTP {self.status_code}")
 
     def json(self):
+        if isinstance(self.value, Exception):
+            raise self.value
         return self.value
 
 
@@ -89,6 +93,84 @@ class OllamaServiceTests(unittest.TestCase):
                     ollama_service.normalize_document_date(raw_date),
                     expected,
                 )
+
+    def test_generate_text_posts_plain_prompt_with_configured_model(self):
+        response = FakeResponse({"response": "  Package is 12 LPA.  "})
+        with patch.object(
+            ollama_service.requests,
+            "post",
+            return_value=response,
+        ) as post:
+            answer = ollama_service.generate_text("Answer from excerpts.")
+
+        self.assertEqual(answer, "Package is 12 LPA.")
+        self.assertEqual(
+            post.call_args.args[0],
+            f"{ollama_service.OLLAMA_BASE_URL}/api/generate",
+        )
+        payload = post.call_args.kwargs["json"]
+        self.assertEqual(payload["model"], "qwen2.5:3b")
+        self.assertEqual(payload["prompt"], "Answer from excerpts.")
+        self.assertFalse(payload["stream"])
+        self.assertEqual(payload["options"]["temperature"], 0)
+        self.assertNotIn("format", payload)
+        self.assertEqual(
+            post.call_args.kwargs["timeout"],
+            ollama_service.OLLAMA_TIMEOUT_SECONDS,
+        )
+
+    def test_generate_text_reports_connection_failure(self):
+        with patch.object(
+            ollama_service.requests,
+            "post",
+            side_effect=requests.ConnectionError,
+        ):
+            with self.assertRaises(ollama_service.OllamaUnavailableError) as raised:
+                ollama_service.generate_text("Answer from excerpts.")
+
+        self.assertIn(ollama_service.OLLAMA_BASE_URL, str(raised.exception))
+
+    def test_generate_text_reports_missing_model_with_install_command(self):
+        response = FakeResponse(
+            {"error": 'model "qwen2.5:3b" not found'},
+            status_code=404,
+        )
+        with patch.object(
+            ollama_service.requests,
+            "post",
+            return_value=response,
+        ):
+            with self.assertRaises(ollama_service.OllamaUnavailableError) as raised:
+                ollama_service.generate_text("Answer from excerpts.")
+
+        message = str(raised.exception)
+        self.assertIn("qwen2.5:3b", message)
+        self.assertIn("ollama pull qwen2.5:3b", message)
+
+    def test_generate_text_rejects_malformed_responses(self):
+        responses = (
+            ValueError("not json"),
+            [],
+            {},
+            {"response": None},
+            {"response": "   "},
+        )
+        for payload in responses:
+            with self.subTest(payload=payload):
+                with patch.object(
+                    ollama_service.requests,
+                    "post",
+                    return_value=FakeResponse(payload),
+                ):
+                    with self.assertRaises(ollama_service.OllamaResponseError):
+                        ollama_service.generate_text("Answer from excerpts.")
+
+    def test_generate_text_rejects_blank_prompt_before_request(self):
+        with patch.object(ollama_service.requests, "post") as post:
+            with self.assertRaises(ValueError):
+                ollama_service.generate_text("   ")
+
+        post.assert_not_called()
 
     def test_invalid_or_ambiguous_model_dates_become_null(self):
         response = FakeResponse(

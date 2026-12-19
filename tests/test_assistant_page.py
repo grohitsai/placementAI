@@ -63,6 +63,33 @@ class AssistantPageTests(unittest.TestCase):
             any("no AI response was generated" in item.value for item in page.info)
         )
 
+    def test_successful_answer_is_added_to_chat_history(self):
+        with patch(
+            "backend.chatbot_service.generate_response",
+            return_value=(
+                "The package is 12 LPA.\n\nSources:\n- amazon.pdf, page 2"
+            ),
+        ) as generate_response:
+            page = self.run_page()
+            page.chat_input[0].set_value("What is the package?")
+            page = page.run()
+
+        generate_response.assert_called_once_with("What is the package?")
+        self.assertEqual(len(page.exception), 0)
+        self.assertEqual(
+            [message["role"] for message in page.session_state["assistant_messages"]],
+            ["user", "assistant"],
+        )
+        self.assertTrue(
+            any("The package is 12 LPA." in item.value for item in page.markdown)
+        )
+        self.assertTrue(
+            any("amazon.pdf, page 2" in item.value for item in page.markdown)
+        )
+        self.assertFalse(
+            any("no AI response was generated" in item.value for item in page.info)
+        )
+
     def test_confirmed_clear_removes_session_messages(self):
         with patch(
             "backend.chatbot_service.generate_response",
